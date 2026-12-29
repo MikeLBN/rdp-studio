@@ -214,7 +214,7 @@ namespace RdpStudio
             FrameworkElement c;
             string v = pc[o.Key];
             Button undo = null;
-            Action changed = () => { if (undo != null) undo.Visibility = pc.Set.ContainsKey(o.Key) ? Visibility.Visible : Visibility.Hidden; };
+            Action changed = () => { if (undo != null) undo.Visibility = pc.Set.ContainsKey(o.Key) ? Visibility.Visible : Visibility.Collapsed; };
             Action<string> set = x => { pc[o.Key] = x; changed(); };
             switch (o.Kind)
             {

@@ -191,6 +191,7 @@ static class Tests
         using (Process p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })) { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(); return p.ExitCode; }
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
     static void Diag(string exe, string args)
     {
         using (Process p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })) { string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd(); p.WaitForExit(); Console.WriteLine("DIAG " + exe + " " + (args.Contains("/user") ? "use" : args) + " -> " + p.ExitCode + " " + o.Trim().Replace("\r\n", " ; ")); }
@@ -211,20 +212,20 @@ static class Tests
         Registry.SetValue(ts, "fDenyTSConnections", 0); Run("sc", "start TermService");
         Console.WriteLine("before: AllowRemoteRPC=" + Registry.GetValue(ts, "AllowRemoteRPC", null) + ", token filter=" + Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", null));
         Console.WriteLine("port 3389: " + Checker.Port(host, 3389, 3000) + ", 445: " + Checker.Port(host, 445, 3000));
+        string ip = System.Net.Dns.GetHostAddresses(Environment.MachineName).First(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToString();
         var admin = new Login { User = ".\\rdptest1", Password = pass }; var plain = new Login { User = "rdptest2", Password = pass };
         foreach (int rpc in new[] { 0, 1 }) foreach (int uac in new[] { 0, 1 })
         {
             Registry.SetValue(ts, "AllowRemoteRPC", rpc); Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", uac);
-            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " admin: " + Tell(Checker.Query(host, admin)));
-            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " standard: " + Tell(Checker.Query(host, plain)));
+            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " admin: " + Tell(Checker.Query(ip, admin)));
+            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " standard: " + Tell(Checker.Query(ip, plain)));
         }
-        string ip = System.Net.Dns.GetHostAddresses(Environment.MachineName).First(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToString();
-        foreach (string h in new[] { "127.0.0.1", "localhost", ip, Environment.MachineName })
-        {
-            Console.WriteLine("DIAG " + h + " admin: " + Tell(Checker.Query(h, admin)) + " || myself: " + Tell(Checker.Query(h, null)));
-            Diag("quser", "/server:" + h); Diag("net", "use \\\\" + h + "\\IPC$ /user:rdptest1 " + pass); Diag("quser", "/server:" + h); Diag("net", "use \\\\" + h + "\\IPC$ /delete");
-        }
-        Diag("sc", "query TermService"); Diag("cmd", "/c dir \\\\.\\pipe\\ | findstr /i \"LSM TermSrv WinStation\"");
+        Registry.SetValue(ts, "AllowRemoteRPC", 1);
+        Console.WriteLine("DIAG own address, wrong password: " + Tell(Checker.Query(ip, new Login { User = "rdptest1", Password = "x" })));
+        Console.WriteLine("DIAG console before input: " + Tell(Checker.Query("localhost", null)));
+        for (int i = 0; i < 6; i++) { mouse_event(1, i % 2 == 0 ? 9 : -9, 4, 0, IntPtr.Zero); Thread.Sleep(200); }
+        Console.WriteLine("DIAG console after input: " + Tell(Checker.Query("localhost", null))); Diag("quser", "");
+        Thread.Sleep(9000); Console.WriteLine("DIAG console 9 s later: " + Tell(Checker.Query("localhost", null)));
         Console.WriteLine("wrong password: " + Tell(Checker.Query(host, new Login { User = "rdptest1", Password = "x" })));
         Console.WriteLine("as myself: " + Tell(Checker.Query(host, null)));
 

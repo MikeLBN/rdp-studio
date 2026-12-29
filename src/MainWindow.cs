@@ -110,7 +110,7 @@ namespace RdpStudio
             {
                 bool ok = Available(c, out why);
                 return new NavItem { Id = c.Id, Text = c.Name, Tip = why == "" ? null : why, Available = ok, Count = Store.Pcs.Count(p => p.Category == c.Id) + "",
-                    Icon = UI.Res<Geometry>(c.When == Category.Network ? "iGlobe" : c.When == Category.Always ? "iFolder" : "iShield") };
+                    Icon = UI.Res<Geometry>(c.When == Category.Network ? "iGlobe" : c.When == Category.Always ? "iFolder" : "iConnect") };
             }).ToList();
             all.SelectedIndex = chosen == null ? 0 : -1;
             nav.SelectedIndex = Store.Categories.FindIndex(c => c.Id == chosen);

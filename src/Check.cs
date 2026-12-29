@@ -99,7 +99,7 @@ namespace RdpStudio
         {
             if (!p.Active) return "signed in, disconnected";
             string s = p.Idle == null ? "signed in" : p.Idle.Value.TotalMinutes < 1 ? "using it now" : "away for " + Span(p.Idle.Value);
-            return s + (p.Locked == true ? ", screen locked" : "");
+            return s + (p.Locked == true ? ", locked" : "");
         }
 
         public static string Status(Pc pc, out string kind)

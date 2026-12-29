@@ -130,7 +130,7 @@ namespace RdpStudio
             Set("Text3", "#8F8F8F", "#767676");
             Set("Good", "#6CCB5F", "#0F7B0F");
             Set("Bad", "#FF99A4", "#C42B1C");
-            Set("Busy", "#FCE100", "#9D5D00");
+            Set("Busy", "#F5B94C", "#9D5D00");
 
             int abgr = Reg(@"Software\Microsoft\Windows\DWM", "AccentColor", unchecked((int)0xFFD47800));
             Color a = Color.FromRgb((byte)abgr, (byte)(abgr >> 8), (byte)(abgr >> 16));
