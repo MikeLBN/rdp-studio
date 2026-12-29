@@ -25,10 +25,11 @@ jobs:
           net localgroup Administrators rdptest1 /add | Out-Null
           $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; $sys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
           "EnableLUA $((Get-ItemProperty $sys).EnableLUA), AllowRemoteRPC $((Get-ItemProperty $ts).AllowRemoteRPC), token filter $((Get-ItemProperty $sys).LocalAccountTokenFilterPolicy)"
-          docker run -d --name c -v "${PWD}\build:C:\t" $img ping -t 127.0.0.1 | Out-Null
-          $h = docker inspect c --format '{{.NetworkSettings.Networks.nat.Gateway}}'
+          docker run -d --name asker -v "${PWD}\build:C:\t" $img ping -t 127.0.0.1 | Out-Null
+          $h = docker inspect asker --format '{{.NetworkSettings.Networks.nat.Gateway}}'
+          if (-not $h) { exit 1 }
           "asking $h"
-          function Ask($what, $u, $pw) { "$what, ${u}: " + (docker exec c C:\t\Tests.exe --ask $h $u $pw | Select-Object -First 1) }
+          function Ask($what, $u, $pw) { "$what, ${u}: " + (docker exec asker C:\t\Tests.exe --ask $h $u $pw | Select-Object -First 1) }
           Ask 'untouched' 'rdptest1' $p
           New-NetFirewallRule -DisplayName test -Direction Inbound -Protocol TCP -LocalPort 445 -Action Allow | Out-Null
           foreach ($rpc in 0, 1) { foreach ($f in 0, 1) {
