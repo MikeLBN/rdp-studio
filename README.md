@@ -10,9 +10,9 @@ RDP Studio uses the Remote Desktop control that is already in Windows 10 and 11.
 
 One small `.exe`, built on WPF and the .NET Framework that ship with Windows. Nothing to install.
 
-- **A catalog of PCs** as tiles, with who is signed in on each one.
+- **A catalog of PCs** as tiles, each with whether its user is signed in.
 - **Your own categories, with conditions.** A category can be available only on a certain network (Wi-Fi or cable), only while Tailscale is connected, or only with another VPN. Otherwise its PCs are grayed out, and it says why.
-- **Asks before it connects.** If someone is using the PC, your rules decide: connect when they have been away for an hour, ask when they were there more recently, or never interrupt. All of it is adjustable, for every PC or for one.
+- **Asks before it connects.** A connection with a user name looks only at that user. For one without, your rules decide what happens when someone is using the PC: connect when they have been away for an hour, ask when they were there more recently, or never interrupt. All of it is adjustable, for every PC or for one.
 - **The options Windows hides:** scaling, resolution that follows the window, only some of your monitors, sound quality, relative mouse, Remote Credential Guard, Restricted Admin, keep-alive, leaving on your own after a while, and more. Each one is explained and marked.
 - **Defaults for every PC,** and only the differences per PC.
 - Rules that pick the address: the PC's own at home, Tailscale elsewhere. RDP Studio starts Tailscale when it has to.

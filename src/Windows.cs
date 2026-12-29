@@ -177,7 +177,7 @@ namespace RdpStudio
             string page = (string)((ListBoxItem)index.SelectedItem).Tag;
             Head(page);
             if (page == General) { Details(); return; }
-            if (page == Options.Check) Note("Asks the other PC who is signed in before it connects, so nobody is interrupted by accident. Windows Server lets several people work at once, so there it just connects.");
+            if (page == Options.Check) Note(pc.User != "" ? "This connection has a user name, so it only looks at " + pc.User + ". Anyone else there is left to Windows." : "Asks the other PC who is signed in before it connects, so nobody is interrupted by accident. Windows Server lets several people work at once, so there it just connects. A connection with a user name only looks at that user.");
             body.Children.Add(Cards.Card(Options.All.Where(o => o.Page == page).Select(o => Row(o)).ToArray()));
         }
 
@@ -510,7 +510,7 @@ namespace RdpStudio
                 Cards.Row("Name", "", name),
                 address,
                 Cards.Row("Put it", "", Choice.Box(where, v => where = v, "desktop", "On the desktop", "start", "In the Start menu", "choose", "Somewhere else…")),
-                Cards.Row("Connect without asking", "Whoever is using it is " + (room == "signout" ? "signed out, and unsaved work is lost." : room == "windows" ? "asked by Windows, with 30 seconds to say no." : "disconnected. Their programs stay open.") + " That's what this connection's sign-in check is set to.", Cards.Switch("Connect without asking", false, v => { force = v; show(); })) }.Where(x => x != address || address.Children.Count > 0).ToArray()));
+                Cards.Row("Connect without asking", pc.User != "" ? "Skips every question. Anyone else there is left to Windows." : "Whoever is using it is " + (room == "signout" ? "signed out, and unsaved work is lost." : room == "windows" ? "asked by Windows, with 30 seconds to say no." : "disconnected. Their programs stay open.") + " That's what this connection's sign-in check is set to.", Cards.Switch("Connect without asking", false, v => { force = v; show(); })) }.Where(x => x != address || address.Children.Count > 0).ToArray()));
             TextBlock label = UI.Text("Command line", 12, "Text2"); label.Margin = new Thickness(0, 14, 0, 6);
             body.Children.Add(label); body.Children.Add(command);
             Button go = UI.Button("Create", "Primary", () =>

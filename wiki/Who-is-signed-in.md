@@ -14,6 +14,10 @@ What *Allow* changes, and *Turn off* undoes, is in the [readme](https://github.c
 
 ## The rules
 
+**A connection with a user name** is about that user alone. Its tile says whether that user is signed in, and it connects without asking about anyone else. RDP Studio never disconnects others for it. When somebody else is using a PC with Windows 10 or 11, Windows itself tells you, and gives them 30 seconds to say no.
+
+**A connection without a user name** is about the PC. Its tile shows whoever is there, and these rules decide:
+
 ![The rules](https://raw.githubusercontent.com/MikeLBN/rdp-studio/main/docs/rules.png)
 
 They are under **Edit**, **Sign-in check** for one PC, and under **Defaults** for all of them.

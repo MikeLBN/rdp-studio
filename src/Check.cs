@@ -51,6 +51,18 @@ namespace RdpStudio
         public static Decision Decide(Pc pc, CheckResult r, string me, bool force = false)
         {
             var d = new Decision { Room = pc["app:room"] };
+            if (pc.User != "")
+            {
+                // a connection with a user name is about that user alone: others are Windows' business, and nobody is disconnected by us
+                d.Room = "windows";
+                if (force || !pc.On("app:check") || pc.On("app:own")) return d;
+                if (!r.Known) { d.Act = Parse(pc["app:whenunknown"]); return d; }
+                List<Person> there = r.People.Where(p => p.Active && Own(pc, p)).ToList();
+                if (there.Count == 0) return d;
+                d.Away = there.All(p => Away(pc, p));
+                d.Act = Parse(pc[d.Away ? "app:whenaway" : "app:whenactive"]);
+                return d;
+            }
             if (force)
             {
                 // -force: never asks, and makes room the way this connection is set to
@@ -77,6 +89,23 @@ namespace RdpStudio
         }
 
         static Act Parse(string v) { return v == "connect" ? Act.Connect : v == "stop" ? Act.Stop : Act.Ask; }
+
+        /// <summary>Whether this is the user set up in the connection. More forgiving than Same, because nobody gets disconnected by it.</summary>
+        public static bool Own(Pc pc, Person p)
+        {
+            if (Same(p, pc.User)) return true;
+            string user = pc.User.Trim(), domain = "";
+            int b = user.IndexOf('\\'), a;
+            if (b >= 0) { domain = user.Substring(0, b); user = user.Substring(b + 1); }
+            if ((a = user.IndexOf('@')) > 0)
+            {
+                // an account with an e-mail address: Windows names it after the start of it, often only five letters
+                user = user.Substring(0, a);
+                return p.User != "" && (p.User.Equals(user, StringComparison.OrdinalIgnoreCase) || p.User.Length == 5 && user.StartsWith(p.User, StringComparison.OrdinalIgnoreCase));
+            }
+            // the PC written as its address instead of its name
+            return new[] { pc.Address, pc.Main ?? "", pc.Tail }.Any(x => x != "" && Pc.HostOf(x).Equals(domain, StringComparison.OrdinalIgnoreCase)) && user.Equals(p.User, StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>me is "user", "PC\user", ".\user" or "user@domain".</summary>
         public static bool Same(Person p, string me)
@@ -120,10 +149,12 @@ namespace RdpStudio
             if (r == null) return pc.Address;
             if (!r.Reachable) return "Not answering";
             if (!r.Known) { kind = "unknown"; return "On, can't tell who's signed in"; }
-            Person p = r.People.OrderByDescending(x => x.Active).FirstOrDefault();
-            if (p == null) { kind = "ok"; return "Nobody signed in"; }
+            // a tile with a user name is about that user, one without is about the PC
+            List<Person> people = pc.User == "" ? r.People : r.People.Where(x => Rules.Own(pc, x)).ToList();
+            Person p = people.OrderByDescending(x => x.Active).FirstOrDefault();
+            if (p == null) { kind = "ok"; return pc.User == "" ? "Nobody signed in" : "Not signed in"; }
             kind = p.Active ? "busy" : "ok";
-            int more = r.People.Count - 1;
+            int more = people.Count - 1;
             return p.User + ", " + State(p) + (more > 0 ? " (+" + more + ")" : "");
         }
     }
@@ -157,6 +188,7 @@ namespace RdpStudio
                 // Windows can take minutes to give up on a PC that goes quiet
                 var work = Task.Run(() => Query(host, login));
                 if (!work.Wait(15000)) { r.Problem = "It took too long to answer."; return r; }
+                if (pc.User != "") work.Result.People.RemoveAll(p => !Rules.Own(pc, p));        // the others are never shown or asked about
                 return work.Result;
             });
         }

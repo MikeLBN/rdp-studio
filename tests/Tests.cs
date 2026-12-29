@@ -122,6 +122,17 @@ static class Tests
         Logins.Delete(be); Logins.Delete(port); Ok(Logins.Get(win) == null && pw(be) == "-" && pw(port) == "-", "nothing left"); Eq(Store.Label(be), "unit.test (ben)", "tiles with the same name");
         Ok(Logins.Match(".\\anna", "Anna") && Logins.Match("a\\anna", "anna") && !Logins.Match("a\\anna", "b\\anna") && !Logins.Match("anna", "ben"), "same user or not");
 
+        // a tile is about its own user
+        Func<string, CheckResult, string> tile = (u, res) => { string kd; var x = new Pc { Address = "10.0.0.5", Tail = "100.64.0.7", User = u, Last = res }; return Say.Status(x, out kd) + " " + kd; };
+        CheckResult two = R(P("master", 0), P("standard", 90)); two.People[1].Domain = two.People[0].Domain = "SERVER"; two.People[1].Active = false;
+        Eq(tile("master", two), "master, using it now busy", "the one who is there"); foreach (string u in new[] { "standard", ".\\Standard", "SERVER\\standard", "10.0.0.5\\standard", "100.64.0.7\\standard", "standard@server" }) Eq(tile(u, two), "standard, signed in, disconnected ok", u);
+        two.People.RemoveAt(1); Eq(tile("standard", two), "Not signed in ok", "nothing about the other one"); Eq(tile("WORK\\master", two), "Not signed in ok", "another domain's master"); Eq(tile("", two), "master, using it now busy", "no user name: about the PC"); Eq(tile("", R()), "Nobody signed in ok", "nobody");
+        two.People[0].User = "maste"; Eq(tile("master@example.com", two), "maste, using it now busy", "an e-mail address"); Eq(tile("other@example.com", two), "Not signed in ok", "someone else's");
+        // and so are the questions: others are never asked about and never disconnected
+        var std = new Pc { Address = "x", User = "standard" }; Func<CheckResult, bool, string> go = (res, force) => { Decision q = Rules.Decide(std, res, "standard", force); return q.Act + " " + q.Others.Count + " " + q.Room; };
+        foreach (CheckResult res in new[] { R(P("master", 0)), R(P("master", 90), P("ben", 0)), R(P("standard", 0)), R(), new CheckResult { Reachable = true } }) { Eq(go(res, false), "Connect 0 windows", "connects"); Eq(go(res, true), "Connect 0 windows", "-force"); }
+        std["app:own"] = "0"; Eq(go(R(P("master", 0)), false), "Connect 0 windows", "not about master"); Eq(go(R(P("master", 0), P("standard", 1)), false), "Ask 0 windows", "about standard"); Eq(go(R(P("standard", 90)), false), "Connect 0 windows", "standard is away"); Eq(go(new CheckResult { Reachable = true }, false), "Ask 0 windows", "can't tell");
+
         // monitors
         Func<int, int, int, int, System.Drawing.Rectangle> box = (bx, by, bw, bh) => new System.Drawing.Rectangle(bx, by, bw, bh); var m3 = new[] { box(0, 0, 100, 80), box(-50, 0, 50, 80), box(100, 0, 100, 90) };
         Eq(SessionForm.Monitors("1,0", m3), box(-50, 0, 150, 80), "two of three"); Eq(SessionForm.Monitors("", m3), box(-50, 0, 250, 90), "all"); Eq(SessionForm.Monitors("7", m3), box(-50, 0, 250, 90), "one that isn't there");
@@ -336,6 +347,8 @@ static class Tests
         CheckResult r = Checker.Query(ip, admin); Console.WriteLine("with the session open: " + Tell(r));
         Person me = r.People.FirstOrDefault(p => p.User == "rdptest1" && p.Active);
         Ok(me != null, "the check sees the session");
+        string kk; Pc t1 = pc.Copy(), t2 = pc.Copy(); t2.User = "rdptest2"; t1.Last = t2.Last = r; Console.WriteLine("tiles: " + Say.Status(t1, out kk) + " / " + Say.Status(t2, out kk));
+        Ok(Say.Status(t1, out kk).StartsWith("rdptest1, ") && Say.Status(t2, out kk) == "Not signed in", "each tile reports its own user"); Eq(Rules.Decide(t2, r, "rdptest2").Act, Act.Connect, "no question about the first user");
         if (me != null)
         {
             Ok(me.Idle != null, "and how long it has been idle");
