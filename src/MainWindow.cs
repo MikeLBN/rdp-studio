@@ -99,7 +99,8 @@ namespace RdpStudio
         void Choose(string id) { chosen = id; Draw(); }
 
         static bool Available(Category c, out string why) { why = ""; return c == null || c.Available(Net.Now, out why); }
-        static bool Available(Pc pc, out string why) { return Available(Store.CategoryOf(pc), out why); }
+        /// <summary>The connection by the address its rule picks now, for what doesn't start Tailscale by itself.</summary>
+        static Pc Here(Pc pc) { Way w = Way.Of(pc); return w.Ok && !w.Start ? pc.At(w.Address) : pc; }
 
         public void Draw()
         {
@@ -170,15 +171,15 @@ namespace RdpStudio
             }
             else box.Children.Add(new Border { Height = 12 });
             var wrap = new WrapPanel();
-            foreach (Pc pc in show) wrap.Children.Add(Tile(pc, ok, why));
+            foreach (Pc pc in show) { Way w = Way.Of(pc); wrap.Children.Add(Tile(pc, w.Ok, w.Why, w)); }
             box.Children.Add(wrap);
         }
 
-        Button Tile(Pc pc, bool ok, string why)
+        Button Tile(Pc pc, bool ok, string why, Way way)
         {
             bool open = SessionForm.Open.ContainsKey(pc.Id);
             string kind, status = Say.Status(pc, out kind);
-            if (!ok) status = why;
+            if (!ok || way.Start) { status = why; kind = ""; }
             if (busy.Contains(pc.Id)) { status = "Checking who is signed in…"; kind = ""; }
             if (open) { status = "Open"; kind = "open"; }
 
@@ -213,7 +214,7 @@ namespace RdpStudio
 
             var b = new Button { Style = UI.Res<Style>("Tile"), Content = g, Tag = pc.Id };
             System.Windows.Automation.AutomationProperties.SetName(b, Store.Label(pc) + ", " + status);
-            string tip = pc.Address + (pc.User == "" ? "" : "\n" + pc.User) + (ok && pc.Last != null && !pc.Last.Known ? "\n" + pc.Last.Problem : ok ? "\n" + status : "\n" + why);
+            string tip = way.Address + (pc.User == "" ? "" : "\n" + pc.User) + (ok && pc.Last != null && !pc.Last.Known ? "\n" + pc.Last.Problem : ok ? "\n" + status : "\n" + why);
             b.ToolTip = tip;
             b.Click += (s, e) =>
             {
@@ -291,9 +292,8 @@ namespace RdpStudio
 
         void Edit(Pc pc)
         {
-            string host = pc.Host, user = pc.User;
             if (new EditorWindow(this, pc, false).ShowDialog() != true) return;
-            if (pc.Host != host || pc.User != user) pc.Last = null;
+            pc.Last = null;
             Changed(); Look(pc);
         }
 
@@ -401,8 +401,8 @@ namespace RdpStudio
         void OpenStock(Pc pc)
         {
             string f = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Program.File_ + "-" + pc.Id + ".rdp");
-            Pc copy = pc.Copy();
-            if (Logins.Mixed(pc)) copy["prompt for credentials"] = "1";         // Windows would sign in with the other user's password
+            Pc copy = Here(pc).Copy();
+            if (Logins.Mixed(copy)) copy["prompt for credentials"] = "1";         // Windows would sign in with the other user's password
             File.WriteAllText(f, RdpFile.Write(copy), System.Text.Encoding.Unicode);
             Process p = Process.Start(new ProcessStartInfo("mstsc.exe", "\"" + f + "\"") { UseShellExecute = false });
             p.EnableRaisingEvents = true;
@@ -412,7 +412,7 @@ namespace RdpStudio
         void Watch(Pc pc, Person p)
         {
             // a function of Windows' own client that its window doesn't show; the person is asked for permission
-            Process.Start(new ProcessStartInfo("mstsc.exe", "/v:" + pc.Host + " /shadow:" + p.Id + " /control") { UseShellExecute = false }).Dispose();
+            Process.Start(new ProcessStartInfo("mstsc.exe", "/v:" + Here(pc).Host + " /shadow:" + p.Id + " /control") { UseShellExecute = false }).Dispose();
             Toast(p.User + " is asked for permission first.");
         }
 
@@ -430,16 +430,21 @@ namespace RdpStudio
         /// <summary>Asks every PC that can be reached now. Without all: only those not asked yet, so a wrong password isn't tried over and over.</summary>
         void Ask(bool again)
         {
-            string why;
-            foreach (Pc pc in Store.Pcs.ToArray()) if (Available(pc, out why) && pc["gatewayusagemethod"] != "1" && (again || pc.Last == null || !pc.Last.Reachable)) Look(pc);
+            foreach (Pc pc in Store.Pcs.ToArray())
+            {
+                Way w = Way.Of(pc);
+                if (pc.Asked != null && w.Address != pc.Asked) pc.Last = null;
+                if (w.Ok && !w.Start && pc["gatewayusagemethod"] != "1" && (again || pc.Last == null || !pc.Last.Reachable)) Look(pc);
+            }
         }
 
         async void Look(Pc pc)
         {
-            string why;
-            if (pc.Checking || pc.Address == "" || !Available(pc, out why)) return;
+            Way w = Way.Of(pc);
+            if (pc.Checking || pc.Address == "" || !w.Ok || w.Start) return;
             pc.Checking = true; Draw();
-            try { pc.Last = await Checker.Run(pc); }
+            pc.Asked = w.Address;
+            try { pc.Last = await Checker.Run(pc.At(w.Address)); }
             finally { pc.Checking = false; Draw(); }
         }
 
@@ -478,21 +483,42 @@ namespace RdpStudio
             {
                 // -force doesn't skip this: on another network the same address can be someone else's PC
                 if (!IsVisible) { busy.Add("network"); Net.Now = await Task.Run(() => Net.Read()); busy.Remove("network"); }
-                string why;
-                if (!Available(pc, out why) && !Dialogs.Ask(Over, pc.Title + " isn't available now", why + ". " + Store.CategoryOf(pc).Name + " needs that. On another network, the same address can belong to a different PC.", "Connect anyway", false)) { Program.ExitIfDone(); return; }
+                Way w = Way.Of(pc, c.Rule);
+                if (!w.Ok && !Dialogs.Ask(Over, pc.Title + " isn't available now", w.Why + ". On another network, the same address can belong to a different PC.", "Connect anyway", false)) { Program.ExitIfDone(); return; }
             }
-            Connect(pc, c.Force);
+            Connect(pc, c.Force, c.Rule);
         }
 
-        public async void Connect(Pc pc, bool force = false)
+        public async void Connect(Pc pc, bool force = false, List<Route> rule = null)
         {
             SessionForm open;
             if (SessionForm.Open.TryGetValue(pc.Id, out open)) { open.Front(); return; }
             if (!busy.Add(pc.Id)) return;
             Draw();
-            try { if (await MayConnect(pc, force)) StartSession(pc); }
+            try
+            {
+                Pc at = await Reach(pc, rule);
+                if (at != null && await MayConnect(at, force)) StartSession(at);
+                if (at != null) pc.Last = at.Last;
+            }
             catch (Exception e) { Dialogs.Tell(Over, "Couldn't connect to " + pc.Title, (e.InnerException ?? e).Message); }
             finally { busy.Remove(pc.Id); Draw(); Program.ExitIfDone(); }
+        }
+
+        /// <summary>The connection by the address to use now, with Tailscale started if it takes that. Null: it didn't work out, and they know why.</summary>
+        async Task<Pc> Reach(Pc pc, List<Route> rule)
+        {
+            Way w = Way.Of(pc, rule);
+            pc.Asked = w.Address;
+            if (!w.Start) return pc.At(w.Address);
+            var wait = new WaitWindow(pc, "Starting Tailscale…");
+            if (IsVisible) { wait.Owner = this; wait.WindowStartupLocation = WindowStartupLocation.CenterOwner; }
+            wait.Show(); wait.Activate();
+            string wrong = await Task.Run(() => Tailscale.Ensure(() => wait.Canceled));
+            if (wait.Canceled) return null;
+            wait.Close();
+            if (wrong != null) { Dialogs.Tell(Over, "Couldn't connect over Tailscale", wrong); return null; }
+            return pc.At(w.Address);
         }
 
         /// <summary>The check and the rules. True when the way is free, was made free, or the person said to go ahead.</summary>
@@ -502,7 +528,7 @@ namespace RdpStudio
             CheckResult r = new CheckResult { Reachable = true, Problem = "It's behind a gateway." };
             if ((force || pc.On("app:check")) && pc["gatewayusagemethod"] != "1")
             {
-                WaitWindow wait = IsVisible ? null : new WaitWindow(pc);
+                WaitWindow wait = IsVisible ? null : new WaitWindow(pc, "Checking who is signed in…");
                 if (wait != null) { wait.Show(); wait.Activate(); }
                 r = await Checker.Run(pc);
                 pc.Last = r;

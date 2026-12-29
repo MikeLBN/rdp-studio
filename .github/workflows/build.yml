@@ -1,7 +1,7 @@
 name: build
 on:
   push:
-    branches: [ main, dev ]          # dev: build and test only
+    branches: [ main, dev , rules]          # dev: build and test only
     paths-ignore: [ 'docs/**', 'wiki/**', 'tools/**', '*.md', 'LICENSE', '.github/workflows/static.yml', '.github/workflows/wiki.yml' ]
   workflow_dispatch:
 permissions:
@@ -34,11 +34,15 @@ jobs:
       - name: Test the rules and take pictures
         shell: cmd
         run: build\Tests.exe
-      - name: Test a real session and the sign-in check
-        if: always() && steps.build.outcome == 'success'
-        timeout-minutes: 8
-        shell: cmd
-        run: build\Tests.exe --live
+      - name: The real Tailscale
+        if: always()
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          curl.exe -sSfL -o ts.msi https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi
+          Start-Process msiexec '/i ts.msi /qn TS_NOLAUNCH=1' -Wait
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" status --json | Select-Object -First 12
+          build\Tests.exe --tailscale
       - name: Publish the pictures to the previews branch
         if: always()
         shell: bash

@@ -13,17 +13,19 @@ using System.Threading;
 
 namespace RdpStudio
 {
-    /// <summary>RDPStudio.exe -mediapc -force</summary>
+    /// <summary>RDPStudio.exe -mediapc -lan="Home" -force: by its own address on Home, over Tailscale elsewhere.</summary>
     public class Command
     {
         public string Name = "";                    // the connection, empty: just open the catalog
+        public List<Route> Rule;                    // which address to use, when the shortcut has its own rule
         public bool Force;                          // whoever is signed in there, don't ask
 
-        static readonly string[] Own = { "force", "connect", "updated" };
+        static readonly string[] Own = { "force", "connect", "updated", "lan", "tailscale" };
 
         public static Command Parse(string[] args)
         {
             var c = new Command();
+            string via = null;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i].Trim(), word = a.TrimStart('-');
@@ -31,8 +33,16 @@ namespace RdpStudio
                 if (dash && word.Equals("force", StringComparison.OrdinalIgnoreCase)) c.Force = true;
                 else if (dash && word.Equals("updated", StringComparison.OrdinalIgnoreCase)) { }
                 else if (dash && word.Equals("connect", StringComparison.OrdinalIgnoreCase)) { if (i + 1 < args.Length) c.Name = args[++i].Trim(); }
+                else if (dash && (word + "=").StartsWith("lan=", StringComparison.OrdinalIgnoreCase))
+                {
+                    via = word;
+                    c.Rule = new List<Route> { new Route { On = word.Length > 4 ? word.Substring(4).Trim(' ', '"') : "" } };
+                    if (c.Rule[0].On != "") c.Rule.Add(new Route { Use = Route.Tail });
+                }
+                else if (dash && word.Equals("tailscale", StringComparison.OrdinalIgnoreCase)) { via = word; c.Rule = new List<Route> { new Route { Use = Route.Tail } }; }
                 else c.Name = (c.Name + " " + word).Trim();                 // "-media pc" without quotes comes in two pieces
             }
+            if (c.Name == "" && via != null) { c.Name = via; c.Rule = null; }        // a connection called "LAN"
             return c;
         }
 
@@ -50,19 +60,19 @@ namespace RdpStudio
                 p => p.Id == name,
                 p => p.Title.Equals(name, StringComparison.CurrentCultureIgnoreCase),
                 p => Short(name) != "" && Short(p.Title) == Short(name),
-                p => p.Address.Equals(name, StringComparison.OrdinalIgnoreCase)
+                p => p.Address.Equals(name, StringComparison.OrdinalIgnoreCase) || (p.Tail != "" && p.Tail.Equals(name, StringComparison.OrdinalIgnoreCase))
             };
             return tries.Select(t => pcs.Where(t).ToList()).FirstOrDefault(l => l.Count > 0) ?? new List<Pc>();
         }
 
         /// <summary>The shortest command line that means this connection and no other.</summary>
-        public static string For(Pc pc, IEnumerable<Pc> pcs, bool force)
+        public static string For(Pc pc, IEnumerable<Pc> pcs, bool force, string via = "")
         {
             string s = Short(pc.Title), a;
             if (s != "" && !Own.Contains(s) && Find(pcs, s).Count == 1 && Find(pcs, s)[0] == pc) a = "-" + s;
             else if (!pc.Title.Contains("\"") && Find(pcs, pc.Title).Count == 1) a = "-connect \"" + pc.Title + "\"";
             else a = "-connect " + pc.Id;
-            return a + (force ? " -force" : "");
+            return a + (via == "" ? "" : " " + via) + (force ? " -force" : "");
         }
     }
 
