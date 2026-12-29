@@ -48,6 +48,7 @@ namespace RdpStudio
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.DispatcherUnhandledException += (s, e) => { e.Handled = true; Dialogs.Tell(null, "Something went wrong", e.Exception.Message); ExitIfDone(); };
             System.Windows.Forms.Application.EnableVisualStyles();
+            System.Windows.Forms.Application.ThreadException += (s, e) => Dialogs.Tell(null, "Something went wrong", e.Exception.Message);
             Theme.Start(app);
             Store.Load();
             if (Store.Problem != null) Dialogs.Tell(null, "Your list of PCs couldn't be read", Store.Problem);
@@ -85,7 +86,7 @@ namespace RdpStudio
         /// <summary>The program stays until the last remote PC is closed, even when the main window is gone.</summary>
         public static void ExitIfDone()
         {
-            if ((Main_ == null || !Main_.IsVisible && !Main_.Busy) && SessionForm.Open.Count == 0) Application.Current.Shutdown();
+            if ((Main_ == null || !Main_.IsVisible && !Main_.Busy) && SessionForm.Open.Count == 0 && Application.Current != null) Application.Current.Shutdown();
         }
     }
 

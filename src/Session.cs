@@ -17,8 +17,11 @@ namespace RdpStudio
         [DispId(4)] void OnDisconnected(int reason);
         [DispId(5)] void OnEnterFullScreenMode();
         [DispId(6)] void OnLeaveFullScreenMode();
+        [DispId(8)] void OnRequestGoFullScreen();
+        [DispId(9)] void OnRequestLeaveFullScreen();
         [DispId(10)] void OnFatalError(int code);
         [DispId(13)] void OnIdleTimeoutNotification();
+        [DispId(14)] void OnRequestContainerMinimize();
         [DispId(15)] bool OnConfirmClose();
         [DispId(24)] void OnUserNameAcquired(string user);
     }
@@ -107,6 +110,9 @@ namespace RdpStudio
         public void OnDisconnected(int reason) { Form.Later(() => Form.Disconnected(reason)); }
         public void OnEnterFullScreenMode() { Form.Later(() => Form.Screen_(true)); }
         public void OnLeaveFullScreenMode() { Form.Later(() => Form.Screen_(false)); }
+        public void OnRequestGoFullScreen() { Form.Later(() => Form.Screen_(true)); }
+        public void OnRequestLeaveFullScreen() { Form.Later(() => Form.Screen_(false)); }
+        public void OnRequestContainerMinimize() { Form.Later(() => Form.WindowState = FormWindowState.Minimized); }
         public void OnFatalError(int code) { Form.Later(() => Form.Fatal(code)); }
         public void OnIdleTimeoutNotification() { Form.Later(Form.IdleTooLong); }
         public bool OnConfirmClose() { return true; }
@@ -127,7 +133,8 @@ namespace RdpStudio
         readonly RdpEvents events = new RdpEvents();
         readonly Timer resized = new Timer { Interval = 400 };
         object ocx;
-        bool loggedIn, full, closing, idle;
+        bool loggedIn, full, all, maximized, closing, idle;
+        System.Drawing.Rectangle window;            // where the window goes when it leaves full screen
         string ended;
 
         public SessionForm(Pc pc)
@@ -160,12 +167,13 @@ namespace RdpStudio
             ClientSize = new System.Drawing.Size(Math.Min(w, where.Bounds.Width), Math.Min(h, where.Bounds.Height));
             int step = Open.Count % 8 * 32;                                     // or the second window hides the first one
             Location = new System.Drawing.Point(Math.Max(area.X, area.X + (area.Width - Width) / 2) + step, Math.Max(area.Y, area.Y + (area.Height - Height) / 2) + step);
+            bool fullScreen = Pc["screen mode id"] == "2";
+            all = fullScreen && Pc.On("use multimon");
+            if (fullScreen) Fill(true);
             Show();
             rdp.CreateControl();
             ocx = rdp.GetOcx();
-            bool fullScreen = Pc["screen mode id"] == "2";
-            if (fullScreen) { w = where.Bounds.Width; h = where.Bounds.Height; } else { w = ClientSize.Width; h = ClientSize.Height; }
-            Apply(w & ~1, h, fullScreen);
+            Apply(ClientSize.Width & ~1, ClientSize.Height, fullScreen);
             Open[Pc.Id] = this;
             if (OpenChanged != null) OpenChanged();
             State = "connecting";
@@ -228,7 +236,6 @@ namespace RdpStudio
             }
 
             // display
-            bool all = fullScreen && on("use multimon");
             Set(ocx, "DesktopWidth", width); Set(ocx, "DesktopHeight", height);
             Set(ocx, "ColorDepth", Pc.Num("session bpp"));
             Set(ocx, "FullScreenTitle", Pc.Title);
@@ -236,7 +243,7 @@ namespace RdpStudio
             Set(adv, "DisplayConnectionBar", on("displayconnectionbar"));
             Set(adv, "PinConnectionBar", on("pinconnectionbar"));
             Set(adv, "SmartSizing", on("smart sizing"));
-            Set(adv, "ContainerHandledFullScreen", 0);
+            Set(adv, "ContainerHandledFullScreen", 1);                          // or the control opens a window of its own and leaves this one empty
             if (all) { Try("UseMultimon", () => ns.PutUseMultimon(true)); if (Pc["selectedmonitors"] != "") extra("SelectedMonitors", Pc["selectedmonitors"].Replace(" ", "")); }
             uint scale = Scale();
             extra("DesktopScaleFactor", scale); extra("DeviceScaleFactor", Device(scale));
@@ -323,16 +330,60 @@ namespace RdpStudio
 
         // ---- life of a session
 
+        /// <summary>Minimized, the form has no size. The control would take that over and come back with its picture shifted.</summary>
+        protected override void OnLayout(LayoutEventArgs e) { if (WindowState != FormWindowState.Minimized) base.OnLayout(e); }
+
         internal void Connected() { State = "connected"; }
         internal void LoggedIn() { State = "signed in"; loggedIn = true; if (!Pc.On("public mode")) Logins.For(Pc); Follow(); }
 
-        internal void Screen_(bool on) { full = on; Follow(); }
+        internal void Screen_(bool on)
+        {
+            if (full == on) return;
+            Fill(on);
+            try { if ((bool)Get(ocx, "FullScreen") != on) Set(ocx, "FullScreen", on); } catch (Exception) { }
+            rdp.Focus();
+            Follow();
+        }
+
+        /// <summary>This window without its frame, over the whole screen or screens, and back.</summary>
+        void Fill(bool on)
+        {
+            full = on;
+            if (on)
+            {
+                System.Drawing.Rectangle area = Screen.FromControl(this).Bounds;
+                if (all) area = Monitors(Pc["selectedmonitors"], Screen.AllScreens.Select(s => s.Bounds).ToArray());
+                maximized = WindowState == FormWindowState.Maximized;
+                window = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.None;
+                Bounds = area;
+            }
+            else
+            {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = window;
+                if (maximized) WindowState = FormWindowState.Maximized;
+            }
+        }
+
+        /// <summary>The space the chosen monitors take together, all of them when the list doesn't fit this PC.</summary>
+        public static System.Drawing.Rectangle Monitors(string chosen, System.Drawing.Rectangle[] screens)
+        {
+            int n;
+            int[] ids = chosen.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out n) ? n : -1).ToArray();
+            if (ids.Length > 0 && ids.All(i => i >= 0 && i < screens.Length)) screens = ids.Select(i => screens[i]).ToArray();
+            return screens.Aggregate(System.Drawing.Rectangle.Union);
+        }
 
         /// <summary>Gives the remote PC the size of the window or screen it is shown on.</summary>
         void Follow()
         {
-            if (!loggedIn || ocx == null || !Pc.On("dynamic resolution") || (full && Pc.On("use multimon"))) return;
-            System.Drawing.Size z = full ? Screen.FromControl(this).Bounds.Size : ClientSize;
+            if (!loggedIn || ocx == null || WindowState == FormWindowState.Minimized) return;
+            if (all) { Set(Get(ocx, "AdvancedSettings9"), "SmartSizing", !full || Pc.On("smart sizing")); return; }        // keeps its monitors; in a window the picture is scaled
+            if (!Pc.On("dynamic resolution")) return;
+            System.Drawing.Size z = ClientSize;
             int w = Math.Max(200, z.Width) & ~1, h = Math.Max(200, z.Height);
             uint scale = Scale();
             try

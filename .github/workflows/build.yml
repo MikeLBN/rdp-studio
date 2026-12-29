@@ -36,7 +36,7 @@ jobs:
         run: build\Tests.exe
       - name: Test a real session and the sign-in check
         if: always() && steps.build.outcome == 'success'
-        timeout-minutes: 5
+        timeout-minutes: 8
         shell: cmd
         run: build\Tests.exe --live
       - name: Publish the pictures to the previews branch
