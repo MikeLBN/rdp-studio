@@ -14,3 +14,4 @@ VERSION text eol=crlf
 lang/*.json text eol=lf
 tools/*.py text eol=lf
 docs/** -text
+*.sh text eol=lf

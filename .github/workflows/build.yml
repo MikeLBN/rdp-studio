@@ -2,7 +2,7 @@ name: build
 on:
   push:
     branches: [ main, dev ]          # dev: build and test only
-    paths-ignore: [ 'docs/**', 'wiki/**', '*.md', 'LICENSE' ]
+    paths-ignore: [ 'docs/**', 'wiki/**', 'tools/**', '*.md', 'LICENSE', '.github/workflows/static.yml', '.github/workflows/wiki.yml' ]
   workflow_dispatch:
 permissions:
   contents: write
