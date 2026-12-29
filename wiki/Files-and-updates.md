@@ -1,0 +1,5 @@
+- Connections and options are in `RDPStudio.json` next to the program. Copy both to move them to another PC. Passwords don't move with them, because they are in Windows Credential Manager.
+- When there is a new version, the bottom left says *Update to v...*. Nothing changes until you click it.
+- `RDPStudio.exe --connect "name"` connects right away, for a shortcut.
+- `RDPStudio.exe --update` updates without a window.
+- The arrow at the top right opens `.rdp` files. **Save as .rdp file** is in a PC's **...** menu. Windows shows a warning for `.rdp` files that aren't signed, so connecting from RDP Studio is simpler.

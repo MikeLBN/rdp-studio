@@ -1,6 +1,8 @@
 # RDP Studio
 
-[Download](https://github.com/MikeLBN/rdp-studio/releases/latest/download/RDPStudio.exe)
+[Website](https://mikelbn.github.io/rdp-studio/) | [Download](https://github.com/MikeLBN/rdp-studio/releases/latest/download/RDPStudio.exe) | [Help](https://github.com/MikeLBN/rdp-studio/wiki)
+
+![The catalog in dark mode](docs/catalog.png)
 
 Remote Desktop with everything Windows hides, a catalog of your PCs, and a look at who is signed in before you connect.
 
