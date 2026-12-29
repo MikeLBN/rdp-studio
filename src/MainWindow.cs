@@ -81,6 +81,8 @@ namespace RdpStudio
                 else if (ctrl && e.Key == Key.F) { e.Handled = true; search.Focus(); search.SelectAll(); }
                 else if (e.Key == Key.Escape && search.Text != "") { e.Handled = true; search.Clear(); }
             };
+            AllowDrop = true;
+            PreviewDragEnter += (s, e) => Over_(e, false); PreviewDragOver += (s, e) => Over_(e, false); PreviewDrop += (s, e) => Over_(e, true); PreviewDragLeave += (s, e) => Mark(null);
             Draw();
             if (demo) return;
 
@@ -127,11 +129,12 @@ namespace RdpStudio
                 if (rest.Any(p => Matches(p, find))) Group(null, rest, find);
             }
 
-            bool nothing = !groups.Children.OfType<WrapPanel>().Any(w => w.Children.Count > 0);
+            bool nothing = !groups.Children.OfType<Border>().SelectMany(b => ((StackPanel)b.Child).Children.OfType<WrapPanel>()).Any(w => w.Children.Count > 0);
             empty.Visibility = nothing ? Visibility.Visible : Visibility.Collapsed;
             if (nothing && find != "") groups.Children.Clear();
             F<TextBlock>("emptyText").Text = find != "" ? "Press Enter to connect to " + find : chosen != null ? "Nothing in this category yet" : "No connections yet";
             F<Button>("bEmpty").Content = "New connection";
+            if (nothing && find == "") F<TextBlock>("emptyText").Text += ". Add one, or drop .rdp files here.";
             F<Button>("bEmpty").Visibility = find != "" ? Visibility.Collapsed : Visibility.Visible;
         }
 
@@ -146,6 +149,8 @@ namespace RdpStudio
             if (show.Length == 0 && find != "") return;
             string why;
             bool ok = Available(c, out why);
+            var box = new StackPanel();
+            groups.Children.Add(new Border { Child = box, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 0, 0, 0), Margin = new Thickness(-10, 0, 0, 0), Tag = c == null ? "" : c.Id });
             if (Store.Categories.Count > 0)
             {
                 var head = new DockPanel { Margin = new Thickness(0, 14, 0, 10) };
@@ -161,12 +166,12 @@ namespace RdpStudio
                     t.Margin = new Thickness(0, 3, 0, 0);
                     head.Children.Add(dot); head.Children.Add(t);
                 }
-                groups.Children.Add(head);
+                box.Children.Add(head);
             }
-            else groups.Children.Add(new Border { Height = 12 });
+            else box.Children.Add(new Border { Height = 12 });
             var wrap = new WrapPanel();
             foreach (Pc pc in show) wrap.Children.Add(Tile(pc, ok, why));
-            groups.Children.Add(wrap);
+            box.Children.Add(wrap);
         }
 
         Button Tile(Pc pc, bool ok, string why)
@@ -245,6 +250,7 @@ namespace RdpStudio
             m.Items.Add(UI.Item("New category…", "iPlus", "", true, () => { Category c = EditCategory(null); if (c != null) { pc.Category = c.Id; Changed(); } }));
             m.Items.Add(new Separator());
             m.Items.Add(UI.Item("Duplicate", "iCopy", "", true, () => { Pc n = pc.Copy(); n.Id = Guid.NewGuid().ToString("N").Substring(0, 8); n.Name = pc.Title + " copy"; Store.Pcs.Add(n); Changed(); }));
+            m.Items.Add(UI.Item("Create a shortcut", "iLink", "", true, () => { if (new ShortcutWindow(this, pc).ShowDialog() == true) Toast("Shortcut created."); }));
             m.Items.Add(UI.Item("Save as .rdp file", "iExport", "", true, () => Export(pc)));
             m.Items.Add(UI.Item("Open in Windows' own client", "iOpen", "", true, () => OpenStock(pc)));
             m.Items.Add(UI.Item("Delete", "iTrash", "", !open, () => Delete(pc)));
@@ -311,19 +317,76 @@ namespace RdpStudio
         void Import()
         {
             var d = new Microsoft.Win32.OpenFileDialog { Filter = "Remote Desktop files|*.rdp", Multiselect = true };
-            if (d.ShowDialog(this) != true) return;
+            if (d.ShowDialog(this) == true) Import(d.FileNames, chosen ?? "");
+        }
+
+        public void Import(string[] files, string category)
+        {
             var asks = new List<string>();
-            foreach (string f in d.FileNames)
+            var bad = new List<string>();
+            int added = 0, had = 0;
+            foreach (string f in files)
             {
-                List<string> a;
-                Pc pc = RdpFile.Read(File.ReadAllText(f), out a);
-                if (pc.Address == "") { Toast(System.IO.Path.GetFileName(f) + " has no PC in it."); continue; }
-                pc.Name = System.IO.Path.GetFileNameWithoutExtension(f); pc.Category = chosen ?? "";
-                Store.Pcs.Add(pc);
-                asks.AddRange(a.Except(asks));
+                try
+                {
+                    List<string> a;
+                    Pc pc = RdpFile.Read(File.ReadAllText(f), out a);
+                    if (pc.Address == "") { bad.Add(System.IO.Path.GetFileName(f) + " has no PC in it."); continue; }
+                    pc.Name = System.IO.Path.GetFileNameWithoutExtension(f); pc.Category = category;
+                    if (Store.Pcs.Any(p => p.Name == pc.Name && p.Address == pc.Address && p.Category == category)) { had++; continue; }
+                    Store.Pcs.Add(pc); added++;
+                    asks.AddRange(a.Except(asks));
+                }
+                catch (Exception e) { bad.Add(System.IO.Path.GetFileName(f) + ": " + e.Message); }
             }
             Changed(); Ask(false);
-            if (asks.Count > 0) Dialogs.Tell(this, "Some sharing was left off", "The file also asks to share: " + string.Join(", ", asks).ToLowerInvariant() + ". If you trust where it came from, turn that on under Edit, Devices.");
+            Category c = Store.Categories.FirstOrDefault(x => x.Id == category);
+            Toast((added == 1 ? "Added 1 connection" : "Added " + added + " connections") + (c == null ? "." : " to " + c.Name + ".") + (had > 0 ? " " + had + " already there." : "") + (bad.Count > 0 ? " " + string.Join(" ", bad) : ""));
+            if (asks.Count > 0) Dialogs.Tell(this, "Some sharing was left off", "The " + (files.Length == 1 ? "file also asks" : "files also ask") + " to share: " + string.Join(", ", asks).ToLowerInvariant() + ". If you trust where " + (files.Length == 1 ? "it" : "they") + " came from, turn that on under Edit, Devices.");
+        }
+
+        // ---- .rdp files dropped on the window
+
+        Border under;
+
+        static string[] Rdps(DragEventArgs e)
+        {
+            var f = e.Data.GetDataPresent(DataFormats.FileDrop) ? e.Data.GetData(DataFormats.FileDrop) as string[] : null;
+            return (f ?? new string[0]).Where(x => x.EndsWith(".rdp", StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+
+        /// <summary>The category under the mouse, on the right or in the sidebar. Anywhere else: the one that is open.</summary>
+        string Target(DragEventArgs e, out Border box)
+        {
+            box = null;
+            for (var x = e.OriginalSource as DependencyObject; x != null; x = x is Visual ? VisualTreeHelper.GetParent(x) : LogicalTreeHelper.GetParent(x))
+            {
+                var item = x as ListBoxItem; var b = x as Border;
+                if (item != null && item.DataContext is NavItem) return ((NavItem)item.DataContext).Id ?? "";
+                if (b != null && b.Parent == groups) { box = b; return (string)b.Tag; }
+            }
+            return chosen ?? "";
+        }
+
+        void Over_(DragEventArgs e, bool drop)
+        {
+            e.Handled = true;
+            string[] files = Rdps(e);
+            e.Effects = files.Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+            Border box;
+            string to = Target(e, out box);
+            Mark(files.Length > 0 && !drop && Store.Categories.Count > 0 ? box : null);
+            if (!drop || files.Length == 0) return;
+            Activate();
+            Dispatcher.BeginInvoke(new Action(() => Import(files, to)));        // Explorer waits until the drop is over
+        }
+
+        void Mark(Border b)
+        {
+            if (b == under) return;
+            if (under != null) under.BorderBrush = Brushes.Transparent;
+            if (b != null) b.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            under = b;
         }
 
         void Export(Pc pc)
@@ -380,10 +443,14 @@ namespace RdpStudio
 
         // ---- connecting
 
-        public void ConnectTo(string text)
+        /// <summary>For questions: null when the catalog isn't on screen, as after a shortcut.</summary>
+        Window Over { get { return IsVisible ? this : null; } }
+        public bool Busy { get { return busy.Count > 0; } }
+
+        void ConnectTo(string text)
         {
-            Pc pc = Store.Pcs.FirstOrDefault(p => p.Title.Equals(text, StringComparison.CurrentCultureIgnoreCase) || p.Address.Equals(text, StringComparison.OrdinalIgnoreCase))
-                ?? (Store.Pcs.Count(p => Matches(p, text)) == 1 ? Store.Pcs.First(p => Matches(p, text)) : null);
+            List<Pc> fits = Command.Find(Store.Pcs, text);
+            Pc pc = fits.Count > 0 ? fits[0] : Store.Pcs.Count(p => Matches(p, text)) == 1 ? Store.Pcs.First(p => Matches(p, text)) : null;
             if (pc == null)
             {
                 pc = new Pc { Address = text, Category = chosen ?? "" };
@@ -393,48 +460,73 @@ namespace RdpStudio
             Connect(pc);
         }
 
-        public async void Connect(Pc pc)
+        public async void FromShortcut(Command c)
+        {
+            List<Pc> fits = Command.Find(Store.Pcs, c.Name);
+            if (fits.Count != 1)
+            {
+                if (Dialogs.Ask(Over, fits.Count == 0 ? "There is no connection called " + c.Name : fits.Count + " connections are called " + c.Name,
+                    fits.Count == 0 ? "It may have been renamed or deleted. Its tile's ... menu makes a new shortcut." : "Give them different names, then make the shortcut again from the tile's ... menu.", "Open " + Program.Name, false)) Program.ShowMain();
+                Program.ExitIfDone();
+                return;
+            }
+            Pc pc = fits[0];
+            if (!SessionForm.Open.ContainsKey(pc.Id) && !busy.Contains(pc.Id))
+            {
+                // -force doesn't skip this: on another network the same address can be someone else's PC
+                if (!IsVisible) { busy.Add("network"); Net.Now = await Task.Run(() => Net.Read()); busy.Remove("network"); }
+                string why;
+                if (!Available(pc, out why) && !Dialogs.Ask(Over, pc.Title + " isn't available now", why + ". " + Store.CategoryOf(pc).Name + " needs that. On another network, the same address can belong to a different PC.", "Connect anyway", false)) { Program.ExitIfDone(); return; }
+            }
+            Connect(pc, c.Force);
+        }
+
+        public async void Connect(Pc pc, bool force = false)
         {
             SessionForm open;
             if (SessionForm.Open.TryGetValue(pc.Id, out open)) { open.Front(); return; }
             if (!busy.Add(pc.Id)) return;
             Draw();
-            try { if (await MayConnect(pc)) StartSession(pc); }
-            catch (Exception e) { Dialogs.Tell(this, "Couldn't connect to " + pc.Title, (e.InnerException ?? e).Message); }
-            finally { busy.Remove(pc.Id); Draw(); }
+            try { if (await MayConnect(pc, force)) StartSession(pc); }
+            catch (Exception e) { Dialogs.Tell(Over, "Couldn't connect to " + pc.Title, (e.InnerException ?? e).Message); }
+            finally { busy.Remove(pc.Id); Draw(); Program.ExitIfDone(); }
         }
 
         /// <summary>The check and the rules. True when the way is free, was made free, or the person said to go ahead.</summary>
-        async Task<bool> MayConnect(Pc pc)
+        async Task<bool> MayConnect(Pc pc, bool force)
         {
             bool gateway = pc["gatewayusagemethod"] != "0" && pc["gatewayhostname"] != "";
             CheckResult r = new CheckResult { Reachable = true, Problem = "It's behind a gateway." };
-            if (pc.On("app:check") && pc["gatewayusagemethod"] != "1")
+            if ((force || pc.On("app:check")) && pc["gatewayusagemethod"] != "1")
             {
+                WaitWindow wait = IsVisible ? null : new WaitWindow(pc);
+                if (wait != null) { wait.Show(); wait.Activate(); }
                 r = await Checker.Run(pc);
                 pc.Last = r;
-                if (!r.Reachable && !gateway) return Dialogs.Ask(this, pc.Title + " isn't answering", r.Problem, "Try anyway", false);
+                if (wait != null) { if (wait.Canceled) return false; wait.Close(); }
+                if (!r.Reachable && !gateway) return Dialogs.Ask(Over, pc.Title + " isn't answering", r.Problem, "Try anyway", false);
             }
             Login login = Logins.For(pc);
             string me = pc.User != "" ? pc.User : login != null ? login.User : Environment.UserName;
-            Decision d = Rules.Decide(pc, r, me);
+            Decision d = Rules.Decide(pc, r, me, force);
             if (d.Act == Act.Stop)
             {
-                Dialogs.Tell(this, "Not connected to " + pc.Title, r.Known ? Who(d, r) + " Your rules say not to connect then." : "It can't tell who is signed in, and your rules say not to connect then. " + r.Problem);
+                Dialogs.Tell(Over, "Not connected to " + pc.Title, r.Known ? Who(d, r) + " Your rules say not to connect then." : "It can't tell who is signed in, and your rules say not to connect then. " + r.Problem);
                 return false;
             }
             string room = d.Room;
             if (d.Act == Act.Ask)
             {
                 if (!r.Known) return AskUnknown(pc, r);
-                var w = new RoomWindow(this, pc, d.Others.Count > 0 ? d.Others : r.People.Where(p => p.Active).ToList(), d.Others.Count == 0, d.Room);
-                if (w.ShowDialog() != true) return false;
+                var w = new RoomWindow(Over, pc, d.Others.Count > 0 ? d.Others : r.People.Where(p => p.Active).ToList(), d.Others.Count == 0, d.Room);
+                w.ShowDialog();
+                if (!w.Accepted) return false;
                 room = w.Room;
             }
             if (d.Others.Count == 0 || room == "windows") return true;
             string wrong = await Task.Run(() => Checker.MakeRoom(pc, d.Others, room == "signout"));
-            if (wrong == null) return true;
-            return Dialogs.Ask(this, "Couldn't " + (room == "signout" ? "sign out " : "disconnect ") + d.Others[0].User, wrong + "\n\nYou can still connect. Windows then asks " + d.Others[0].User + ", who has 30 seconds to say no.", "Connect", false);
+            if (wrong == null || force) return true;                        // couldn't make room: Windows asks them when we connect
+            return Dialogs.Ask(Over, "Couldn't " + (room == "signout" ? "sign out " : "disconnect ") + d.Others[0].User, wrong + "\n\nYou can still connect. Windows then asks " + d.Others[0].User + ", who has 30 seconds to say no.", "Connect", false);
         }
 
         static string Who(Decision d, CheckResult r)
@@ -445,7 +537,7 @@ namespace RdpStudio
 
         bool AskUnknown(Pc pc, CheckResult r)
         {
-            return Dialogs.Ask(this, "Can't tell who is signed in to " + pc.Title,
+            return Dialogs.Ask(Over, "Can't tell who is signed in to " + pc.Title,
                 r.Problem + (r.Problem.Contains("gateway") ? "" : " To make this work, open " + Program.Name + " on that PC once and choose This PC. If your account there differs from the one here, save its password under Edit.")
                 + "\n\nIf someone is using it, connecting may interrupt them.", "Connect anyway", false);
         }
@@ -453,12 +545,13 @@ namespace RdpStudio
         void StartSession(Pc pc)
         {
             var f = new SessionForm(pc);
-            f.Start(System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle));
+            f.Start(IsVisible ? System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle) : System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position));
+            f.Activate();
         }
 
         public void SessionEnded(Pc pc, string why)
         {
-            if (Dialogs.Ask(this, pc.Title + " was disconnected", why, "Reconnect", false)) { Pc now = Store.Pcs.FirstOrDefault(p => p.Id == pc.Id); if (now != null) Connect(now); }
+            if (Dialogs.Ask(Over, pc.Title + " was disconnected", why, "Reconnect", false)) { Pc now = Store.Pcs.FirstOrDefault(p => p.Id == pc.Id); if (now != null) Connect(now); }
         }
 
         public void Toast(string s)

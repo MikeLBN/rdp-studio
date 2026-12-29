@@ -15,7 +15,8 @@ One small `.exe`, built on WPF and the .NET Framework that ship with Windows. No
 - **Asks before it connects.** If someone is using the PC, your rules decide: connect when they have been away for an hour, ask when they were there more recently, or never interrupt. All of it is adjustable, for every PC or for one.
 - **The options Windows hides:** scaling, resolution that follows the window, only some of your monitors, sound quality, relative mouse, Remote Credential Guard, Restricted Admin, keep-alive, leaving on your own after a while, and more. Each one is explained and marked.
 - **Defaults for every PC,** and only the differences per PC.
-- Reads and writes `.rdp` files.
+- Shortcuts that connect right away.
+- Reads and writes `.rdp` files. Drop yours on the window.
 - Follows Windows' light or dark mode and accent color.
 
 ## Who is signed in
@@ -40,7 +41,7 @@ Disconnecting someone keeps their programs open for when they come back. Signing
 - Portable: settings are in `RDPStudio.json` next to the program. Passwords are the exception: they are in Windows Credential Manager, where Windows' own client keeps them too.
 - Windows itself remembers a few things about Remote Desktop connections in your user profile, such as user names and cached pictures. *Shared PC mode* turns that off.
 - `.rdp` files from elsewhere can't turn on sharing of drives, cameras or the microphone by themselves. RDP Studio tells you what they asked for.
-- `RDPStudio.exe --connect "name"` connects right away.
+- `RDPStudio.exe -mediapc` connects to *Media PC* right away, and `-mediapc -force` without asking.
 
 ## Updates
 

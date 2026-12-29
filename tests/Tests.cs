@@ -96,6 +96,17 @@ static class Tests
         Ok(Options.All.All(o => o.Clean(o.Def) == o.Def), "defaults are valid"); Eq(Options.All.Select(o => o.Key).Distinct().Count(), Options.All.Count, "keys are unique");
         Console.WriteLine("options: " + Options.All.Count + ", hidden in Windows: " + Options.All.Count(o => o.Hidden && o.Page != Options.Check) + ", rules: " + Options.All.Count(o => o.Page == Options.Check));
 
+        // shortcuts
+        Func<string, string> cmd = l => { Command c = Command.Parse(l.Split('|')); return c.Name + (c.Force ? " !" : ""); };
+        Eq(cmd("-mediapc|-force"), "mediapc !", "his example"); Eq(cmd("-FORCE|-media|pc"), "media pc !", "a name in two pieces"); Eq(cmd("--connect|Media PC"), "Media PC", "the old way"); Eq(cmd("--updated"), "", "no name");
+        var list = new List<Pc> { new Pc { Name = "Media PC", Address = "a" }, new Pc { Name = "Force", Address = "b" }, new Pc { Address = "192.168.1.20" }, new Pc { Name = "Twin 1", Address = "c" }, new Pc { Name = "Twin-1", Address = "d" }, new Pc { Name = "Same", Address = "e" }, new Pc { Name = "Same", Address = "f" }, new Pc { Name = "Ż\u00f3\u0142w", Address = "g" } };
+        Eq(Command.For(list[0], list, true), "-mediapc -force", "short name"); Eq(Command.For(list[1], list, false), "-connect \"Force\"", "a name that is a switch"); Eq(Command.For(list[2], list, false), "-192.168.1.20", "an address"); Eq(Command.For(list[3], list, false), "-connect \"Twin 1\"", "nearly the same name"); Eq(Command.For(list[5], list, false), "-connect " + list[5].Id, "exactly the same name");
+        foreach (Pc x in list) { Command c = Command.Parse(Command.For(x, list, true).Replace("-connect ", "-connect|").Replace("\"", "").Replace(" -force", "|-force").Split('|')); Ok(c.Force && Command.Find(list, c.Name).Count == 1 && Command.Find(list, c.Name)[0] == x, "finds " + x.Title); }
+        Eq(Command.Find(list, "media-pc").Count, 1, "typed another way"); Eq(Command.Find(list, "nosuch").Count, 0, "unknown"); Eq(Command.Find(list, "same").Count, 2, "two fit");
+        var fp = new Pc { Address = "x" }; fp["app:whenactive"] = "stop";
+        Decision fd = Rules.Decide(fp, R(P("anna", 0)), "mike", true); Ok(fd.Act == Act.Connect && fd.Others.Count == 1 && fd.Room == "disconnect", "force makes room without asking");
+        fd = Rules.Decide(fp, new CheckResult { Reachable = true }, "mike", true); Ok(fd.Act == Act.Connect && fd.Others.Count == 0, "force when it can't tell"); Eq(Rules.Decide(fp, R(P("mike", 0)), "mike", true).Others.Count, 0, "force and my own session");
+
         // conditions
         string why; var n = new Net { Networks = { "Home 2" }, Adapters = { "Ethernet" } };
         Ok(new Category { When = "network", What = "Work, Home" }.Available(n, out why), "one of two networks, renamed by Windows"); Eq(why, "Connected to Home", "why");
@@ -169,7 +180,14 @@ static class Tests
             }
             var c = new CategoryWindow(null, Store.Categories[0]); c.Show(); Shot(c, "category" + x); c.Close();
             var r = new RoomWindow(null, Store.Pcs[0], new List<Person> { P("anna", 12) }, false, "disconnect"); r.Show(); Shot(r, "ask" + x); r.Close();
+            var sc = new ShortcutWindow(null, Store.Pcs[0]); sc.Show(); Shot(sc, "shortcut" + x); sc.Close();
             var t = new AllowWindow(null, false); t.Show(); Shot(t, "this-pc" + x); t.Close();
+            if (!dark)
+            {
+                string f = Path.GetFullPath(@"build\Old file.rdp"); File.WriteAllText(f, "full address:s:192.168.1.50\r\naudiomode:i:2\r\n", Encoding.Unicode);
+                string lan = Store.Categories[0].Id; int had = Store.Pcs.Count; w.Import(new[] { f, f, "nosuch.rdp" }, lan);
+                Ok(Store.Pcs.Count == had + 1 && Store.Pcs[had].Category == lan && Store.Pcs[had]["audiomode"] == "2", "dropped files are added once, to the category"); Shot(w, "dropped");
+            }
             if (!dark) { Store.Data = new Data(); w.Draw(); Shot(w, "empty"); }
             else { w.Topmost = true; w.Activate(); Wait(1500, () => false); Screen("screen-dark"); }
             w.Close();
@@ -260,6 +278,16 @@ static class Tests
             Eq(Checker.MakeRoom(self, r.People.Where(p => p.User == "rdptest1").ToList(), true), null, "signing it out");
             r = Checker.Query(ip, admin); Console.WriteLine("after signing out: " + Tell(r)); Ok(r.People.All(p => p.User != "rdptest1"), "signed out");
         }
+        // the program itself, started the way a shortcut does
+        string lnk = Path.GetFullPath(@"build\This machine.lnk"); Shortcut.Create(lnk, "-thismachine -force", "test"); Ok(new FileInfo(lnk).Length > 300, "a shortcut file");
+        File.WriteAllBytes(Path.ChangeExtension(exe, ".json"), Store.Write(Store.Data));
+        Func<Process[]> mine = () => Process.GetProcessesByName(Program.File_).Where(p => p.MainModule.FileName.Equals(exe, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Process.Start(exe, "-thismachine -force");
+        Wait(35000, () => false); Screen("live-shortcut"); Console.WriteLine("from a shortcut: " + Tell(Checker.Query(ip, admin)) + ", windows: " + string.Join(", ", mine().Select(p => p.MainWindowTitle)));
+        Ok(Checker.Query(ip, admin).People.Any(p => p.User == "rdptest1" && p.Active), "a shortcut connects without the catalog");
+        Process.Start(exe, ""); Wait(5000, () => false); Eq(mine().Length, 1, "a second start goes to the first");
+        Process.Start(exe, "-nosuch"); Wait(3000, () => false); Screen("live-unknown"); Eq(mine().Length, 1, "still one");
+        foreach (Process p in mine()) p.Kill();
         Eq(Run(exe, "--stop-checks"), 0, "undo at the end"); Ok(!Directory.Exists(@"C:\Program Files\" + Program.Name) && Helper.Ask(".", here) == null, "nothing of the helper stays");
         Logins.Delete(host); Ok(Logins.Read(host) == null, "password removed");
     }

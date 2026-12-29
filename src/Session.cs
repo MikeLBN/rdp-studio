@@ -389,8 +389,8 @@ namespace RdpStudio
             if (!string.IsNullOrEmpty(why))
                 System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (Program.Main_ != null) Program.Main_.SessionEnded(Pc, why);
-                    else { Dialogs.Tell(null, Pc.Title + " was disconnected", why); Program.ExitIfDone(); }
+                    Program.Window().SessionEnded(Pc, why);
+                    Program.ExitIfDone();
                 }));
             else Program.ExitIfDone();
         }

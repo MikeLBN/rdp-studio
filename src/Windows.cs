@@ -116,7 +116,7 @@ namespace RdpStudio
             Title = pc.IsDefaults ? "Defaults for every PC" : isNew ? "New connection" : "Edit " + pc.Title;
             Icon = UI.AppIcon();
             Width = Math.Min(860, SystemParameters.WorkArea.Width - 20); Height = Math.Min(720, SystemParameters.WorkArea.Height - 20); MinWidth = 680; MinHeight = 420;
-            WindowStartupLocation = owner == null ? WindowStartupLocation.Manual : WindowStartupLocation.CenterOwner;
+            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
             Theme.Attach(this);
 
@@ -309,7 +309,7 @@ namespace RdpStudio
             Owner = owner;
             Title = c == null ? "New category" : "Edit category";
             Icon = UI.AppIcon(); Width = 560; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
-            WindowStartupLocation = owner == null ? WindowStartupLocation.Manual : WindowStartupLocation.CenterOwner;
+            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
             Theme.Attach(this);
             var body = new StackPanel { Margin = new Thickness(24, 14, 24, 18) };
             TextBlock head = UI.Text(Title, 20, "Text", true), now = UI.Text("", 12, "Text2"), error = UI.Text("", 12, "Bad");
@@ -365,6 +365,7 @@ namespace RdpStudio
     public class RoomWindow : Window
     {
         public string Room;
+        public bool Accepted;
 
         public RoomWindow(Window owner, Pc pc, List<Person> who, bool own, string room)
         {
@@ -372,7 +373,7 @@ namespace RdpStudio
             Owner = owner;
             Title = Program.Name;
             Icon = UI.AppIcon(); Width = 500; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = owner == null;
-            WindowStartupLocation = owner == null ? WindowStartupLocation.Manual : WindowStartupLocation.CenterOwner;
+            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
             Theme.Attach(this);
             Person p = who[0];
             var body = new StackPanel { Margin = new Thickness(24, 16, 24, 18) };
@@ -383,7 +384,7 @@ namespace RdpStudio
             TextBlock t = UI.Text(s1, 14, "Text2");
             t.Margin = new Thickness(0, 8, 0, 14);
             body.Children.Add(t);
-            Button go = UI.Button("Connect", "Primary", () => { if (Owner != null) DialogResult = true; else Close(); }), cancel = UI.Button("Cancel", null, Close);
+            Button go = UI.Button("Connect", "Primary", () => { Accepted = true; Close(); }), cancel = UI.Button("Cancel", null, Close);
             if (!own)
             {
                 var list = new ListBox { Margin = new Thickness(-4, 0, -4, 0) };
@@ -408,6 +409,75 @@ namespace RdpStudio
         }
     }
 
+    /// <summary>A shortcut that connects to one PC.</summary>
+    public class ShortcutWindow : Window
+    {
+        public ShortcutWindow(Window owner, Pc pc)
+        {
+            Owner = owner;
+            Title = "Create a shortcut";
+            Icon = UI.AppIcon(); Width = 560; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
+            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
+            Theme.Attach(this);
+            bool force = false; string where = "desktop";
+            string room = pc["app:room"];
+            var name = new TextBox { Text = pc.Title, MinWidth = 260 };
+            var command = new TextBox { IsReadOnly = true, FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 13 };
+            TextBlock error = UI.Text("", 12, "Bad");
+            Action show = () => { command.Text = Program.File_ + ".exe " + Command.For(pc, Store.Pcs, force); };
+            name.TextChanged += (s, e) => error.Text = "";
+            var body = new StackPanel { Margin = new Thickness(24, 14, 24, 20) };
+            TextBlock head = UI.Text("Shortcut to " + pc.Title, 20, "Text", true); head.Margin = new Thickness(0, 0, 0, 12);
+            body.Children.Add(head);
+            body.Children.Add(Cards.Card(
+                Cards.Row("Name", "", name),
+                Cards.Row("Put it", "", Choice.Box(where, v => where = v, "desktop", "On the desktop", "start", "In the Start menu", "choose", "Somewhere else…")),
+                Cards.Row("Connect without asking", "Whoever is using it is " + (room == "signout" ? "signed out, and unsaved work is lost." : room == "windows" ? "asked by Windows, with 30 seconds to say no." : "disconnected. Their programs stay open.") + " That's what this connection's sign-in check is set to.", Cards.Switch("Connect without asking", false, v => { force = v; show(); }))));
+            TextBlock label = UI.Text("Command line", 12, "Text2"); label.Margin = new Thickness(0, 14, 0, 6);
+            body.Children.Add(label); body.Children.Add(command);
+            Button go = UI.Button("Create", "Primary", () =>
+            {
+                string n = string.Concat(name.Text.Trim().Split(Path.GetInvalidFileNameChars())).TrimEnd('.', ' ');
+                if (n == "") { error.Text = "Give the shortcut a name."; return; }
+                string file = Path.Combine(Environment.GetFolderPath(where == "start" ? Environment.SpecialFolder.Programs : Environment.SpecialFolder.DesktopDirectory), n + ".lnk");
+                if (where == "choose")
+                {
+                    var d = new Microsoft.Win32.SaveFileDialog { Filter = "Shortcut|*.lnk", FileName = n + ".lnk", DereferenceLinks = false };
+                    if (d.ShowDialog(this) != true) return;
+                    file = d.FileName;
+                }
+                else if (File.Exists(file) && !Dialogs.Ask(this, "Replace " + n + "?", "There is already a shortcut with that name.", "Replace", false)) return;
+                try { Shortcut.Create(file, Command.For(pc, Store.Pcs, force), "Connect to " + pc.Title + " with " + Program.Name); DialogResult = true; }
+                catch (Exception e) { error.Text = "It couldn't be saved there: " + e.Message; }
+            }), cancel = UI.Button("Cancel", null, Close);
+            go.IsDefault = true; cancel.IsCancel = true;
+            var root = new DockPanel();
+            root.Children.Add(Cards.Foot(error, go, cancel)); root.Children.Add(body);
+            Content = root;
+            show();
+        }
+    }
+
+    /// <summary>Shown while a shortcut checks who is signed in, because there is no tile to show it on.</summary>
+    public class WaitWindow : Window
+    {
+        public bool Canceled;
+
+        public WaitWindow(Pc pc)
+        {
+            Title = Program.Name; Icon = UI.AppIcon(); Width = 380; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Theme.Attach(this);
+            var body = new DockPanel { Margin = new Thickness(24, 16, 24, 20) };
+            Button cancel = UI.Button("Cancel", null, Close); cancel.IsCancel = true; cancel.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(cancel, Dock.Right);
+            var t = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            t.Children.Add(UI.Text(pc.Title, 16, "Text", true)); t.Children.Add(UI.Text("Checking who is signed in…", 12, "Text2"));
+            body.Children.Add(cancel); body.Children.Add(t);
+            Content = body;
+            Closed += (s, e) => Canceled = true;
+        }
+    }
+
     /// <summary>Set up the PC this runs on, so others can ask it who is signed in.</summary>
     public class AllowWindow : Window
     {
@@ -418,7 +488,7 @@ namespace RdpStudio
             Owner = owner;
             Title = "This PC";
             Icon = UI.AppIcon(); Width = 540; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
-            WindowStartupLocation = owner == null ? WindowStartupLocation.Manual : WindowStartupLocation.CenterOwner;
+            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
             Theme.Attach(this);
             LocalAccounts = !Domain();
             var body = new StackPanel { Margin = new Thickness(24, 14, 24, 20) };

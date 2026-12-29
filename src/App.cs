@@ -43,26 +43,49 @@ namespace RdpStudio
             if (first == "--allow-checks") return AllowChecks.Apply(args.Contains("--local-accounts"));
             if (first == "--helper") return Helper.Serve();
             if (first == "--stop-checks") return AllowChecks.Undo();
+            if (!Single.First(args, args.Contains("--updated") ? 15000 : 0)) return 0;
             Updater.CleanUp();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            app.DispatcherUnhandledException += (s, e) => { e.Handled = true; Dialogs.Tell(null, "Something went wrong", e.Exception.Message); };
+            app.DispatcherUnhandledException += (s, e) => { e.Handled = true; Dialogs.Tell(null, "Something went wrong", e.Exception.Message); ExitIfDone(); };
             System.Windows.Forms.Application.EnableVisualStyles();
             Theme.Start(app);
             Store.Load();
-            Main_ = new MainWindow();
-            Main_.Closed += (s, e) => { Main_ = null; ExitIfDone(); };
-            Main_.Show();
-            if (Store.Problem != null) Dialogs.Tell(Main_, "Your list of PCs couldn't be read", Store.Problem);
-            if (args.Contains("--updated")) Main_.Toast("Updated to v" + Version);
-            int at = Array.IndexOf(args, "--connect");
-            if (at >= 0 && at + 1 < args.Length) Main_.ConnectTo(args[at + 1]);
+            if (Store.Problem != null) Dialogs.Tell(null, "Your list of PCs couldn't be read", Store.Problem);
+            app.Dispatcher.BeginInvoke(new Action(() => { Take(args); if (args.Contains("--updated")) Window().Toast("Updated to v" + Version); }));
+            Single.Listen(a => app.Dispatcher.BeginInvoke(new Action(() => Take(a))));
             return app.Run();
+        }
+
+        /// <summary>The catalog. It can exist without being shown, when a shortcut only wants a connection.</summary>
+        public static MainWindow Window()
+        {
+            if (Main_ == null)
+            {
+                Main_ = new MainWindow();
+                Main_.Closed += (s, e) => { Main_ = null; ExitIfDone(); };
+            }
+            return Main_;
+        }
+
+        public static void ShowMain()
+        {
+            MainWindow w = Window();
+            w.Show();
+            if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+            w.Activate();
+        }
+
+        /// <summary>A command line, from this start or a later one.</summary>
+        static void Take(string[] args)
+        {
+            Command c = Command.Parse(args);
+            if (c.Name == "") ShowMain(); else Window().FromShortcut(c);
         }
 
         /// <summary>The program stays until the last remote PC is closed, even when the main window is gone.</summary>
         public static void ExitIfDone()
         {
-            if (Main_ == null && SessionForm.Open.Count == 0) Application.Current.Shutdown();
+            if ((Main_ == null || !Main_.IsVisible && !Main_.Busy) && SessionForm.Open.Count == 0) Application.Current.Shutdown();
         }
     }
 

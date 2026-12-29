@@ -48,9 +48,16 @@ namespace RdpStudio
     public static class Rules
     {
         /// <summary>Not knowing is never the same as nobody being there: it always goes by the "can't tell" rule.</summary>
-        public static Decision Decide(Pc pc, CheckResult r, string me)
+        public static Decision Decide(Pc pc, CheckResult r, string me, bool force = false)
         {
             var d = new Decision { Room = pc["app:room"] };
+            if (force)
+            {
+                // -force: never asks, and makes room the way this connection is set to
+                if (r.Known && !r.Server) d.Others = r.People.Where(p => p.Active && !Same(p, me)).ToList();
+                if (d.Others.Count == 0) d.Room = "windows";
+                return d;
+            }
             if (!pc.On("app:check")) { d.Room = "windows"; return d; }
             if (!r.Known) { d.Act = Parse(pc["app:whenunknown"]); d.Room = "windows"; return d; }
             // someone who is signed in but disconnected loses nothing when another person connects
