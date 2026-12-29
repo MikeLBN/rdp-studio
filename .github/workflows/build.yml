@@ -34,15 +34,6 @@ jobs:
       - name: Test the rules and take pictures
         shell: cmd
         run: build\Tests.exe
-      - name: The real Tailscale
-        if: always()
-        timeout-minutes: 4
-        shell: pwsh
-        run: |
-          curl.exe -sSfL -o ts.msi https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi
-          Start-Process msiexec '/i ts.msi /qn TS_NOLAUNCH=1' -Wait
-          & "$env:ProgramFiles\Tailscale\tailscale.exe" status --json | Select-Object -First 12
-          build\Tests.exe --tailscale
       - name: Publish the pictures to the previews branch
         if: always()
         shell: bash

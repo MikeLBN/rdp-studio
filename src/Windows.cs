@@ -208,7 +208,7 @@ namespace RdpStudio
                 Cards.Row("Category", "", Choice.Box(pc.Category, v => pc.Category = v, cats.ToArray()))));
             var tail = Choice.Free(pc.Tail, new string[0], v => { pc.Tail = v.Trim().Split(' ').Last(); error.Text = ""; });
             tail.MinWidth = 260;
-            Task.Run(() => Tailscale.Pcs()).ContinueWith(t => { foreach (string n in t.Result) tail.Items.Add(n); }, TaskScheduler.FromCurrentSynchronizationContext());
+            Task.Run(() => Tailscale.Pcs()).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => { foreach (string n in t.Result) tail.Items.Add(n); })));
             var rule = new Border();
             Action rules = () => rule.Child = pc.Routes == null ? null : new RuleBox(pc.Routes, () => error.Text = "");
             body.Children.Add(new Border { Height = 12 });
