@@ -18,7 +18,7 @@ jobs:
         shell: pwsh
         run: |
           Start-Service docker; docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'
-          $img = 'mcr.microsoft.com/dotnet/framework/runtime:4.8.1-windowsservercore-ltsc2025'
+          $img = 'mcr.microsoft.com/windows/servercore:ltsc2025'
           docker pull -q $img
           $p = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 9)
           foreach ($u in 'rdptest1', 'rdptest2') { net user $u $p /add | Out-Null; net localgroup 'Remote Desktop Users' $u /add | Out-Null }
@@ -31,7 +31,18 @@ jobs:
           "asking $h"
           function Ask($what, $u, $pw) { "$what, ${u}: " + (docker exec asker C:\t\Tests.exe --ask $h $u $pw | Select-Object -First 1) }
           Ask 'untouched' 'rdptest1' $p
+          function In($c) { "> $($c.Replace($p, '***'))"; docker exec asker cmd /c $c 2>&1 | Where-Object { "$_".Trim() } | Select-Object -First 6 }
           New-NetFirewallRule -DisplayName test -Direction Inbound -Protocol TCP -LocalPort 445 -Action Allow | Out-Null
+          Get-NetFirewallProfile | ForEach-Object { "$($_.Name) firewall $($_.Enabled)" }; Get-NetConnectionProfile | ForEach-Object { "$($_.InterfaceAlias) $($_.NetworkCategory)" }
+          (Get-NetTCPConnection -LocalPort 445 -State Listen).LocalAddress; (Get-Service LanmanServer).Status
+          In "powershell -c (New-Object Net.Sockets.TcpClient).ConnectAsync('$h',445).Wait(4000)"
+          In "powershell -c (New-Object Net.Sockets.TcpClient).ConnectAsync('$h',3389).Wait(4000)"
+          In "sc query LanmanWorkstation"
+          In "net use \\$h\IPC$ /user:rdptest1 $p"
+          In "powershell -c [IO.Directory]::GetFiles('\\$h\pipe\') -match 'LSM|TermSrv|WinStation'"
+          In "C:\t\Tests.exe --ask $h - -"
+          In "net use \\$h\IPC$ /delete"
+          In "net use \\$h\IPC$ /user:rdptest1 wrong"
           foreach ($rpc in 0, 1) { foreach ($f in 0, 1) {
             Set-ItemProperty $ts AllowRemoteRPC $rpc -Type DWord; Set-ItemProperty $sys LocalAccountTokenFilterPolicy $f -Type DWord
             Ask "rpc=$rpc filter=$f" 'rdptest1' $p; Ask "rpc=$rpc filter=$f" 'rdptest2' $p } }

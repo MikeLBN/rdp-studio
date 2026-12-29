@@ -183,7 +183,7 @@ namespace RdpStudio
                 r.Denied = e.NativeErrorCode == 5 || e.NativeErrorCode == 1326 || e.NativeErrorCode == 1385;
                 r.Problem = e.NativeErrorCode == 1326 ? "It didn't accept the saved user name or password."
                     : r.Denied ? "It doesn't let " + (login == null ? "your Windows account" : login.User) + " ask."
-                    : e.NativeErrorCode == 1722 || e.NativeErrorCode == 1702 ? "It isn't set up to answer other PCs ."
+                    : e.NativeErrorCode == 1722 || e.NativeErrorCode == 1702 ? "It isn't set up to answer other PCs."
                     : e.Message + " (" + e.NativeErrorCode + ")";
             }
             return r;
