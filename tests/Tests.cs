@@ -1,0 +1,254 @@
+// Rules, files and names; pictures of every window; and (--live) a real session and sign-in check against this very machine.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using RdpStudio;
+
+static class Tests
+{
+    static int bad, good;
+    static void Ok(bool ok, string what) { if (ok) good++; else { bad++; Console.WriteLine("FAIL " + what); } }
+    static void Eq(object a, object b, string what) { Ok(Equals(a, b), what + ": " + a + " should be " + b); }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        Directory.CreateDirectory(@"build\shots");
+        try
+        {
+            if (args.Contains("--live")) Live(); else { Logic(); Pictures(); }
+        }
+        catch (Exception e) { bad++; Console.WriteLine("FAIL " + e); }
+        Console.WriteLine(good + " passed, " + bad + " failed");
+        return bad == 0 ? 0 : 1;
+    }
+
+    static Person P(string user, double? idleMin, bool active = true, bool? locked = false, string domain = "PC1", int id = 2)
+    {
+        return new Person { Id = id, User = user, Domain = domain, Active = active, Locked = locked, Idle = idleMin == null ? (TimeSpan?)null : TimeSpan.FromMinutes(idleMin.Value), Since = new DateTime(2026, 12, 29, 8, 2, 0) };
+    }
+    static CheckResult R(params Person[] p) { return new CheckResult { Reachable = true, Known = true, People = p.ToList() }; }
+
+    static void Logic()
+    {
+        var pc = new Pc { Address = "pc1" };
+        Func<CheckResult, Act> act = r => Rules.Decide(pc, r, "PC1\\mike").Act;
+        Eq(act(R()), Act.Connect, "nobody there");
+        Eq(act(R(P("anna", 5, false))), Act.Connect, "only a disconnected session");
+        Eq(act(R(P("anna", 59.9))), Act.Ask, "just under the limit");
+        Eq(act(R(P("anna", 60))), Act.Connect, "at the limit");
+        Eq(Rules.Decide(pc, R(P("anna", 60)), "mike").Room, "disconnect", "the gentle way is the default");
+        Eq(Rules.Decide(pc, R(P("anna", 60)), "mike").Others.Count, 1, "who is disconnected");
+        Eq(act(R(P("anna", null))), Act.Ask, "idle time unknown is not away");
+        Eq(act(R(P("anna", 90), P("ben", 1))), Act.Ask, "one away, one not");
+        Eq(act(new CheckResult { Reachable = true }), Act.Ask, "unknown is never free");
+        Eq(act(R(P("Mike", 0))), Act.Connect, "my own session");
+        Eq(Rules.Decide(pc, R(P("Mike", 0)), "mike").Others.Count, 0, "my own session isn't disconnected first");
+        Eq(act(new CheckResult { Reachable = true, Known = true, Server = true, People = { P("anna", 0) } }), Act.Connect, "server has room");
+        pc["app:own"] = "0"; Eq(act(R(P("mike", 0))), Act.Ask, "my own session, asked for"); pc["app:own"] = "1";
+        Eq(act(R(P("anna", 1, true, true))), Act.Ask, "locked doesn't count at first");
+        pc["app:lockedaway"] = "1"; Eq(act(R(P("anna", 1, true, true))), Act.Connect, "locked counts as away");
+        pc["app:whenaway"] = "stop"; Eq(act(R(P("anna", 600))), Act.Stop, "never while someone is signed in");
+        pc["app:whenunknown"] = "stop"; Eq(act(new CheckResult { Reachable = true }), Act.Stop, "unknown: don't");
+        pc["app:check"] = "0"; Eq(act(new CheckResult { Reachable = true }), Act.Connect, "check off");
+
+        Ok(Rules.Same(P("mike", 0), "mike") && Rules.Same(P("mike", 0), ".\\Mike") && Rules.Same(P("mike", 0, true, null, "CORP"), "mike@corp.example.com"), "same user");
+        Ok(!Rules.Same(P("mike", 0), "OTHER\\mike") && !Rules.Same(P("mike", 0), "") && !Rules.Same(P("anna", 0), "mike"), "different user");
+        Eq(Say.Span(TimeSpan.FromMinutes(72)), "1 h 12 min", "span"); Eq(Say.Span(TimeSpan.FromHours(49)), "2 days 1 h", "span"); Eq(Say.Span(TimeSpan.FromSeconds(20)), "less than a minute", "span");
+
+        Eq(new Pc { Address = "a:3390" }.Port, 3390, "port"); Eq(new Pc { Address = "[fe80::1]:3390" }.Host, "fe80::1", "ipv6"); Eq(new Pc { Address = "fe80::1" }.Host, "fe80::1", "ipv6"); Eq(new Pc { Address = "fe80::1" }.Port, 3389, "ipv6 port");
+
+        // defaults, own values, saving
+        Store.Data = new Data(); Store.Defaults["app:idle"] = "30";
+        var one = new Pc { Address = "x" }; Eq(one["app:idle"], "30", "from the defaults");
+        one["app:idle"] = "45"; Eq(one["app:idle"], "45", "own value"); one["app:idle"] = "30"; Ok(!one.Set.ContainsKey("app:idle"), "same as the default isn't stored");
+        one["app:idle"] = "abc"; Eq(one["app:idle"], "30", "nonsense is ignored"); one["audiomode"] = "2";
+        Store.Categories.Add(new Category { Name = "LAN", When = Category.Network, What = "Home" }); one.Category = Store.Categories[0].Id; Store.Pcs.Add(one);
+        Data d = Store.Parse(Store.Write(Store.Data));
+        Eq(d.Pcs[0]["audiomode"], "2", "saved and read"); Eq(d.Defaults.Set["app:idle"], "30", "saved defaults"); Eq(d.Pcs[0].Category, d.Categories[0].Id, "saved category");
+        Data old = Store.Parse(Encoding.UTF8.GetBytes("{\"Pcs\":[{\"Address\":\"a\"}]}")); Ok(old.Pcs[0].Id != "" && old.Pcs[0].Name == "" && old.Categories.Count == 0 && old.Defaults.IsDefaults, "a file with parts missing");
+        Store.Data = new Data();
+
+        // .rdp files
+        var f = new Pc { Address = "pc:3390", User = "me" }; f["drivestoredirect"] = "C:\\;"; f["app:size"] = "1600x900"; f["redirectclipboard"] = "0"; f["alternate shell"] = "C:\\a b.exe";
+        string text = RdpFile.Write(f); List<string> asks; Pc g = RdpFile.Read(text, out asks);
+        Ok(text.Contains("full address:s:pc:3390\r\n") && text.Contains("desktopwidth:i:1600") && !text.Contains("app:"), "rdp text");
+        Eq(g.Address, "pc:3390", "rdp address"); Eq(g["redirectclipboard"], "0", "rdp value"); Eq(g["alternate shell"], "C:\\a b.exe", "rdp text value"); Eq(g["app:size"], "1600x900", "rdp size");
+        Eq(g["drivestoredirect"], "", "drives from a file stay off"); Eq(string.Join(",", asks), "Drives", "and are named");
+        Ok(SessionForm.Wanted(1, 0) && SessionForm.Wanted(2, 11) && !SessionForm.Wanted(3, 5) && !SessionForm.Wanted(516, 0), "wanted endings");
+        Eq(SessionForm.Looks(new Pc()), 0x180, "default looks");
+        Ok(Options.All.All(o => o.Clean(o.Def) == o.Def), "defaults are valid"); Eq(Options.All.Select(o => o.Key).Distinct().Count(), Options.All.Count, "keys are unique");
+        Console.WriteLine("options: " + Options.All.Count + ", hidden in Windows: " + Options.All.Count(o => o.Hidden && o.Page != Options.Check) + ", rules: " + Options.All.Count(o => o.Page == Options.Check));
+
+        // conditions
+        string why; var n = new Net { Networks = { "Home 2" }, Adapters = { "Ethernet" } };
+        Ok(new Category { When = "network", What = "Work, Home" }.Available(n, out why), "one of two networks, renamed by Windows"); Eq(why, "Connected to Home", "why");
+        Ok(!new Category { When = "network", What = "Hom" }.Available(n, out why) && !new Category { When = "network", What = "" }.Available(n, out why), "other network");
+        Ok(!new Category { When = "tailscale" }.Available(n, out why), "no Tailscale"); Eq(why, "Tailscale isn't connected", "why not");
+        Ok(new Category { When = "adapter", What = "ethernet" }.Available(n, out why) && new Category().Available(n, out why), "adapter, always");
+        Net here = Net.Read(); Console.WriteLine("this machine: networks [" + string.Join(", ", here.Networks) + "], known [" + string.Join(", ", Net.Known(3)) + "], adapters [" + string.Join(", ", here.Adapters) + "], Tailscale " + here.Tailscale);
+
+        var rel = Updater.Parse("{\"tag_name\":\"v1.0.7\",\"body\":\"x\",\"assets\":[{\"name\":\"" + Program.File_ + ".exe\",\"browser_download_url\":\"https://github.com/" + Program.Repo + "/releases/download/v1.0.7/a.exe\",\"digest\":\"sha256:" + new string('a', 64) + "\"}]}");
+        Eq(rel.Version.ToString(), "1.0.7", "release");
+    }
+
+    // ---- pictures
+
+    static void Shot(Window w, string name) { Part((FrameworkElement)w.Content, name); }
+
+    static void Part(FrameworkElement v, string name)
+    {
+        v.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+        var b = new RenderTargetBitmap((int)v.ActualWidth, (int)v.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var dv = new DrawingVisual();
+        using (DrawingContext c = dv.RenderOpen())
+        {
+            var r = new Rect(0, 0, v.ActualWidth, v.ActualHeight);
+            c.DrawRectangle((Brush)Application.Current.Resources["Bg"], null, r);
+            c.DrawRectangle(new VisualBrush(v) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = r }, null, r);
+        }
+        b.Render(dv);
+        var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(b));
+        using (var f = File.Create(@"build\shots\" + name + ".png")) e.Save(f);
+    }
+
+    static void Screen(string name)
+    {
+        var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+        using (var i = new System.Drawing.Bitmap(b.Width, b.Height)) { using (var g = System.Drawing.Graphics.FromImage(i)) g.CopyFromScreen(0, 0, 0, 0, i.Size); i.Save(@"build\shots\" + name + ".png"); }
+    }
+
+    static void Demo()
+    {
+        Store.Data = new Data();
+        var lan = new Category { Name = "LAN", When = Category.Network, What = "Home" };
+        var tail = new Category { Name = "Tailscale", When = Category.Tailscale };
+        Store.Categories.Add(lan); Store.Categories.Add(tail);
+        Action<string, string, Category, CheckResult> add = (n, a, c, r) => Store.Pcs.Add(new Pc { Name = n, Address = a, Category = c == null ? "" : c.Id, Last = r });
+        add("Living room", "192.168.1.20", lan, R(P("anna", 0.2)));
+        add("Workshop", "192.168.1.21", lan, R(P("ben", 84, true, true)));
+        add("Media server", "192.168.1.10", lan, R());
+        add("Laptop", "192.168.1.34", lan, new CheckResult());
+        add("Parents' PC", "100.101.102.103", tail, null);
+        add("Holiday home", "100.101.102.104", tail, null);
+        add("Test server", "test.example.com", null, new CheckResult { Reachable = true, Problem = "Its firewall doesn't let other PCs ask." });
+        Net.Now = new Net { Networks = { "Home" }, Adapters = { "Wi-Fi" } };
+    }
+
+    static void Pictures()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Theme.Start(app);
+        foreach (bool dark in new[] { false, true })
+        {
+            Theme.Force = dark; Theme.Apply();
+            string x = dark ? "-dark" : "-light";
+            Demo();
+            var w = new MainWindow(true) { Width = 1040, Height = 700 };
+            w.Show(); Shot(w, "catalog" + x);
+            ContextMenu m = w.Menu(Store.Pcs[0], true); m.PlacementTarget = w; m.IsOpen = true; Part(m, "menu" + x); m.IsOpen = false;
+            foreach (string page in dark ? new[] { "Connection details", Options.Check, Options.Display } : Options.Pages)
+            {
+                var e = new EditorWindow(null, Store.Pcs[0], false); e.Show(); e.Page(page); Shot(e, "edit-" + page.Replace(" ", "-").ToLower() + x); e.Close();
+            }
+            var c = new CategoryWindow(null, Store.Categories[0]); c.Show(); Shot(c, "category" + x); c.Close();
+            var r = new RoomWindow(null, Store.Pcs[0], new List<Person> { P("anna", 12) }, false, "disconnect"); r.Show(); Shot(r, "ask" + x); r.Close();
+            var t = new AllowWindow(null, false); t.Show(); Shot(t, "this-pc" + x); t.Close();
+            if (!dark) { Store.Data = new Data(); w.Draw(); Shot(w, "empty"); }
+            else { w.Topmost = true; w.Activate(); Wait(1500, () => false); Screen("screen-dark"); }
+            w.Close();
+        }
+        Ok(true, "every window opens");
+    }
+
+    static bool Wait(int ms, Func<bool> done)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < ms)
+        {
+            if (done()) return true;
+            Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background, new Action(() => { }));
+            System.Windows.Forms.Application.DoEvents();
+            Thread.Sleep(20);
+        }
+        return done();
+    }
+
+    // ---- the real thing. Two throwaway users on the build machine; it is thrown away after the run too.
+
+    static int Run(string exe, string args)
+    {
+        using (Process p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })) { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(); return p.ExitCode; }
+    }
+
+    static string Tell(CheckResult r)
+    {
+        return (r.Known ? "known" : "NOT KNOWN: " + r.Problem) + (r.Server ? ", server" : "") + string.Concat(r.People.Select(p => " | " + p.Id + " " + p.User + "@" + p.Domain + " " + p.Station + " active=" + p.Active + " locked=" + p.Locked + " idle=" + p.Idle + " since=" + p.Since));
+    }
+
+    static void Live()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") { Console.WriteLine("only on the build machine"); return; }
+        const string ts = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server", host = "127.0.0.2";
+        string pass = "Aa1!" + Guid.NewGuid().ToString("N").Substring(0, 9);
+        foreach (string u in new[] { "rdptest1", "rdptest2" }) { Eq(Run("net", "user " + u + " " + pass + " /add"), 0, "user " + u); Run("net", "localgroup \"Remote Desktop Users\" " + u + " /add"); }
+        Run("net", "localgroup Administrators rdptest1 /add");
+        Registry.SetValue(ts, "fDenyTSConnections", 0); Run("sc", "start TermService");
+        Console.WriteLine("before: AllowRemoteRPC=" + Registry.GetValue(ts, "AllowRemoteRPC", null) + ", token filter=" + Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", null));
+        Console.WriteLine("port 3389: " + Checker.Port(host, 3389, 3000) + ", 445: " + Checker.Port(host, 445, 3000));
+        var admin = new Login { User = ".\\rdptest1", Password = pass }; var plain = new Login { User = "rdptest2", Password = pass };
+        foreach (int rpc in new[] { 0, 1 }) foreach (int uac in new[] { 0, 1 })
+        {
+            Registry.SetValue(ts, "AllowRemoteRPC", rpc); Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", uac);
+            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " admin: " + Tell(Checker.Query(host, admin)));
+            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " standard: " + Tell(Checker.Query(host, plain)));
+        }
+        Console.WriteLine("wrong password: " + Tell(Checker.Query(host, new Login { User = "rdptest1", Password = "x" })));
+        Console.WriteLine("as myself: " + Tell(Checker.Query(host, null)));
+
+        Eq(AllowChecks.Undo(), 0, "undo without a rule");
+        Registry.SetValue(ts, "AllowRemoteRPC", 0);
+        Eq(AllowChecks.Apply(true), 0, "allow checks"); Ok(AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 0) == 1, "allow checks is on");
+        Eq(AllowChecks.Apply(true), 0, "allow checks twice"); Eq(AllowChecks.Undo(), 0, "undo"); Ok(!AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 1) == 0, "undo puts the old value back");
+        AllowChecks.Apply(true);
+
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Theme.Force = true; Theme.Start(app);
+        Store.Data = new Data();
+        var pc = new Pc { Name = "This machine", Address = host, User = "rdptest1" };
+        pc["screen mode id"] = "1"; pc["app:size"] = "1000x620"; pc["authentication level"] = "0"; pc["redirectprinters"] = "0"; pc["drivestoredirect"] = "C:\\;"; pc["camerastoredirect"] = "1"; pc["app:relativemouse"] = "1"; pc["kdcproxyname"] = ""; pc["app:ignoremouse"] = "1"; pc["redirectlocation"] = "1"; pc["selectedmonitors"] = "0";
+        Store.Pcs.Add(pc);
+        Logins.Save(host, "rdptest1", pass); Eq(Logins.For(pc).Password, pass, "credential manager");
+        var s = new SessionForm(pc);
+        s.Start(System.Windows.Forms.Screen.PrimaryScreen);
+        bool inside = Wait(60000, () => s.State == "signed in" || s.State.StartsWith("ended"));
+        Console.WriteLine("session: " + s.State + "; turned down: " + (s.Refused.Count == 0 ? "nothing" : string.Join(" / ", s.Refused)));
+        Ok(inside && s.State == "signed in", "a real session signs in");
+        Wait(20000, () => false); Screen("live-session");
+        CheckResult r = Checker.Run(pc).Result; Console.WriteLine("with the session open: " + Tell(r));
+        Person me = r.People.FirstOrDefault(p => p.User == "rdptest1" && p.Active);
+        Ok(me != null, "the check sees the session");
+        if (me != null)
+        {
+            Ok(me.Idle != null, "and how long it has been idle");
+            s.ClientSize = new System.Drawing.Size(900, 560); Wait(4000, () => false); Screen("live-resized");
+            string wrong = Checker.MakeRoom(pc, new List<Person> { me }, false); Eq(wrong, null, "disconnecting it");
+            Ok(Wait(15000, () => s.State.StartsWith("ended")), "the session notices"); Console.WriteLine("session: " + s.State);
+            r = Checker.Run(pc).Result; Console.WriteLine("after: " + Tell(r));
+            Ok(r.People.Any(p => p.User == "rdptest1" && !p.Active), "still signed in, disconnected");
+            Eq(Checker.MakeRoom(pc, r.People.Where(p => p.User == "rdptest1").ToList(), true), null, "signing it out");
+            r = Checker.Run(pc).Result; Console.WriteLine("after signing out: " + Tell(r)); Ok(r.People.All(p => p.User != "rdptest1"), "signed out");
+        }
+        Logins.Delete(host); Ok(Logins.Read(host) == null, "password removed");
+    }
+}
