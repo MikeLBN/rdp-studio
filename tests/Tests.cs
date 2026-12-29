@@ -26,6 +26,12 @@ static class Tests
         Directory.CreateDirectory(@"build\shots");
         try
         {
+            // Tests.exe --ask PC user password: the question from another machine
+            if (args.Length == 4 && args[0] == "--ask")
+            {
+                Console.WriteLine(Tell(Checker.Query(args[1], args[2] == "-" ? null : new Login { User = args[2], Password = args[3] })));
+                return 0;
+            }
             if (args.Contains("--live")) Live(); else { Logic(); Pictures(); }
         }
         catch (Exception e) { bad++; Console.WriteLine("FAIL " + e); }
@@ -219,22 +225,12 @@ static class Tests
         File.AppendAllText(Environment.SystemDirectory + "\\drivers\\etc\\hosts", "\r\n" + ip + " otherpc\r\n");
         Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Lsa", "DisableLoopbackCheck", 1);
         Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters", "DisableStrictNameChecking", 1);
-        foreach (string h in new[] { "otherpc", host })
-        {
-            Diag("net", "use \\\\" + h + "\\IPC$ /user:rdptest1 " + pass); Diag("net", "use \\\\" + h + "\\IPC$ /delete");
-            foreach (int rpc in new[] { 0, 1 }) foreach (int uac in new[] { 0, 1 })
-            {
-                Registry.SetValue(ts, "AllowRemoteRPC", rpc); Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", uac);
-                Console.WriteLine("rpc=" + rpc + " uac=" + uac + " " + h + " admin: " + Tell(Checker.Query(h, admin)) + " || standard: " + Tell(Checker.Query(h, plain)) + " || wrong password: " + Tell(Checker.Query(h, new Login { User = "rdptest1", Password = "x" })));
-            }
-        }
-        Console.WriteLine("as myself: " + Tell(Checker.Query(host, null)));
 
-        Eq(AllowChecks.Undo(), 0, "undo without a rule");
+        string exe = Path.GetFullPath(@"build\" + Program.File_ + ".exe"); Eq(Run(exe, "--stop-checks"), 0, "undo without a rule");
         Registry.SetValue(ts, "AllowRemoteRPC", 0);
-        Eq(AllowChecks.Apply(true), 0, "allow checks"); Ok(AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 0) == 1, "allow checks is on");
-        Eq(AllowChecks.Apply(true), 0, "allow checks twice"); Eq(AllowChecks.Undo(), 0, "undo"); Ok(!AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 1) == 0, "undo puts the old value back");
-        AllowChecks.Apply(true);
+        Eq(Run(exe, "--allow-checks --local-accounts"), 0, "allow checks"); Ok(AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 0) == 1, "allow checks is on");
+        Eq(Run(exe, "--allow-checks --local-accounts"), 0, "allow checks twice"); Eq(Run(exe, "--stop-checks"), 0, "undo"); Ok(!AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 1) == 0, "undo puts the old value back");
+        Run(exe, "--allow-checks --local-accounts");
         int here = Process.GetCurrentProcess().SessionId;
         Ok(Wait(10000, () => Helper.Ask(".", here) != null), "the helper answers");
         Thread.Sleep(3000); TimeSpan? before = Helper.Ask(ip, here); mouse_event(1, 9, 4, 0, IntPtr.Zero); Thread.Sleep(300); TimeSpan? then = Helper.Ask(ip, here);
@@ -269,7 +265,7 @@ static class Tests
             Eq(Checker.MakeRoom(self, r.People.Where(p => p.User == "rdptest1").ToList(), true), null, "signing it out");
             r = Checker.Query(ip, admin); Console.WriteLine("after signing out: " + Tell(r)); Ok(r.People.All(p => p.User != "rdptest1"), "signed out");
         }
-        Eq(AllowChecks.Undo(), 0, "undo at the end"); Ok(!Directory.Exists(@"C:\Program Files\" + Program.Name) && Helper.Ask(".", here) == null, "nothing of the helper stays");
+        Eq(Run(exe, "--stop-checks"), 0, "undo at the end"); Ok(!Directory.Exists(@"C:\Program Files\" + Program.Name) && Helper.Ask(".", here) == null, "nothing of the helper stays");
         Logins.Delete(host); Ok(Logins.Read(host) == null, "password removed");
     }
 }
