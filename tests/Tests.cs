@@ -120,6 +120,10 @@ static class Tests
         Logins.Delete(be); Logins.Delete(port); Ok(Logins.Get(win) == null && pw(be) == "-" && pw(port) == "-", "nothing left"); Eq(Store.Label(be), "unit.test (ben)", "tiles with the same name");
         Ok(Logins.Match(".\\anna", "Anna") && Logins.Match("a\\anna", "anna") && !Logins.Match("a\\anna", "b\\anna") && !Logins.Match("anna", "ben"), "same user or not");
 
+        // monitors
+        Func<int, int, int, int, System.Drawing.Rectangle> box = (bx, by, bw, bh) => new System.Drawing.Rectangle(bx, by, bw, bh); var m3 = new[] { box(0, 0, 100, 80), box(-50, 0, 50, 80), box(100, 0, 100, 90) };
+        Eq(SessionForm.Monitors("1,0", m3), box(-50, 0, 150, 80), "two of three"); Eq(SessionForm.Monitors("", m3), box(-50, 0, 250, 90), "all"); Eq(SessionForm.Monitors("7", m3), box(-50, 0, 250, 90), "one that isn't there");
+
         // conditions
         string why; var n = new Net { Networks = { "Home 2" }, Adapters = { "Ethernet" } };
         Ok(new Category { When = "network", What = "Work, Home" }.Available(n, out why), "one of two networks, renamed by Windows"); Eq(why, "Connected to Home", "why");
@@ -229,8 +233,6 @@ static class Tests
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr FindWindow(string c, string title);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     static string Tell(CheckResult r)
     {
         return (r.Known ? "known" : "NOT KNOWN: " + r.Problem) + (r.Server ? ", server" : "") + string.Concat(r.People.Select(p => " | " + p.Id + " " + p.User + "@" + p.Domain + " " + p.Station + " active=" + p.Active + " locked=" + p.Locked + " idle=" + p.Idle + " since=" + p.Since));
@@ -304,6 +306,27 @@ static class Tests
         Process.Start(exe, "-nosuch"); Wait(3000, () => false); Screen("live-unknown"); Eq(mine().Length, 1, "still one");
         foreach (Process p in mine()) { p.Kill(); p.WaitForExit(5000); }
 
+        // full screen: one window, whatever happens to it
+        foreach (Process p in mine()) { p.Kill(); p.WaitForExit(5000); }
+        Action<int> ms = n => Wait(n, () => false);
+        int self_ = Process.GetCurrentProcess().Id; System.Drawing.Rectangle whole = System.Windows.Forms.Screen.PrimaryScreen.Bounds; string filled = " " + whole.X + "," + whole.Y + " " + whole.Width + "x" + whole.Height;
+        Pc big = pc.Copy(); big.Id = "big"; big.Name = "Big"; big["screen mode id"] = "2"; big["pinconnectionbar"] = "1";
+        string old = Path.GetFullPath(@"build\old\" + Program.File_ + ".exe");
+        if (File.Exists(old))
+        {
+            var d = new Data(); d.Pcs.Add(big); File.WriteAllBytes(Path.ChangeExtension(old, ".json"), Store.Write(d));
+            Process o = Process.Start(old, "-big -force"); ms(20000); Screen("live-old"); Console.WriteLine("OLD VERSION: " + Desk.Windows(o.Id)); o.Kill(); o.WaitForExit(5000);
+        }
+        s = new SessionForm(big); s.Start(System.Windows.Forms.Screen.PrimaryScreen); Wait(40000, () => s.State == "signed in"); ms(5000);
+        Screen("live-full"); Eq(Desk.Windows(self_), "Big - " + Program.Name + filled, "full screen is one window"); Console.WriteLine("bar: " + Desk.Bar(0, ms) + ", turned down: " + string.Join(" / ", s.Refused));
+        Action<string, bool> now = (what, isFull) => { ms(3000); string l = Desk.Windows(self_); Console.WriteLine(what + ": " + l); Ok(l.StartsWith("Big") && !l.Contains("|") && l.EndsWith(filled) == isFull, what); };
+        Desk.Bar(2, ms); now("restore on the bar", false); Screen("live-full-left");
+        Desk.Break(ms); now("Ctrl+Alt+Break goes back", true); Desk.Break(ms); now("Ctrl+Alt+Break leaves", false); Desk.Break(ms); now("and back again", true);
+        Desk.Bar(3, ms); ms(2500); Eq(s.WindowState, System.Windows.Forms.FormWindowState.Minimized, "minimize on the bar"); Screen("live-full-minimized"); s.Front(); now("back from the taskbar", true); Screen("live-full-again");
+        Desk.Bar(1, ms); Wait(12000, () => s.State.StartsWith("ended")); ms(1000); Console.WriteLine("closed on the bar: " + s.State); Eq(Desk.Windows(self_), "", "nothing is left behind"); Screen("live-full-ended");
+        big["use multimon"] = "1"; big["selectedmonitors"] = "0"; Store.Pcs.Add(big); File.WriteAllBytes(Path.ChangeExtension(exe, ".json"), Store.Write(Store.Data)); Store.Pcs.Remove(big);
+        Process fs = Process.Start(exe, "-big -force"); ms(20000); Screen("live-full-shortcut"); Eq(Desk.Windows(fs.Id), "Big - " + Program.Name + filled, "full screen from a shortcut, with all monitors on");
+
         // two users on one PC, one connection each, with Windows' own entry for the PC holding the second one
         const string win = "TERMSRV/" + host; 
         Action clean = () => { foreach (Process p in mine()) { p.Kill(); p.WaitForExit(5000); } Checker.MakeRoom(new Pc { Address = ip }, Checker.Query(ip, admin).People.Where(p => p.User.StartsWith("rdptest")).ToList(), true); Wait(3000, () => false); };
@@ -317,8 +340,8 @@ static class Tests
             Process.Start(exe, "-" + n + " -force"); Wait(40000, () => who() != ""); Eq(who(), n == "first" ? "rdptest1" : "rdptest2", n + " signs in as its own user"); clean();
         }
         // both at once. This Windows has room for two people, and the desktop of the build machine is one of them, so one of the two can't stay, and has to say so
-        Process.Start(exe, "-first -force"); Process.Start(exe, "-second -force"); Wait(20000, () => false); Wait(35000, () => IsWindowVisible(FindWindow(null, Program.Name))); Wait(1000, () => false); Screen("live-both");
-        Ok(new[] { "First - " + Program.Name, "Second - " + Program.Name, Program.Name }.Count(n => IsWindowVisible(FindWindow(null, n))) >= 2 && mine().Length == 1, "both at once: two windows, or one and why the other is gone");
+        Process.Start(exe, "-first -force"); Process.Start(exe, "-second -force"); Wait(20000, () => false); Wait(35000, () => Desk.IsWindowVisible(Desk.FindWindow(null, Program.Name))); Wait(1000, () => false); Screen("live-both");
+        Ok(new[] { "First - " + Program.Name, "Second - " + Program.Name, Program.Name }.Count(n => Desk.IsWindowVisible(Desk.FindWindow(null, n))) >= 2 && mine().Length == 1, "both at once: two windows, or one and why the other is gone");
         Console.WriteLine("both at once: " + Tell(Checker.Query(ip, admin)));
         clean(); Logins.Delete(pc);
         Process.Start(exe, "-first -force"); Wait(20000, () => who() != ""); Screen("live-no-password"); Eq(who(), "", "without its own password it asks, and doesn't sign in as the other user");
