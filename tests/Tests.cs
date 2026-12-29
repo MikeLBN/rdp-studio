@@ -191,6 +191,11 @@ static class Tests
         using (Process p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })) { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(); return p.ExitCode; }
     }
 
+    static void Diag(string exe, string args)
+    {
+        using (Process p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })) { string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd(); p.WaitForExit(); Console.WriteLine("DIAG " + exe + " " + (args.Contains("/user") ? "use" : args) + " -> " + p.ExitCode + " " + o.Trim().Replace("\r\n", " ; ")); }
+    }
+
     static string Tell(CheckResult r)
     {
         return (r.Known ? "known" : "NOT KNOWN: " + r.Problem) + (r.Server ? ", server" : "") + string.Concat(r.People.Select(p => " | " + p.Id + " " + p.User + "@" + p.Domain + " " + p.Station + " active=" + p.Active + " locked=" + p.Locked + " idle=" + p.Idle + " since=" + p.Since));
@@ -213,6 +218,13 @@ static class Tests
             Console.WriteLine("rpc=" + rpc + " uac=" + uac + " admin: " + Tell(Checker.Query(host, admin)));
             Console.WriteLine("rpc=" + rpc + " uac=" + uac + " standard: " + Tell(Checker.Query(host, plain)));
         }
+        string ip = System.Net.Dns.GetHostAddresses(Environment.MachineName).First(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToString();
+        foreach (string h in new[] { "127.0.0.1", "localhost", ip, Environment.MachineName })
+        {
+            Console.WriteLine("DIAG " + h + " admin: " + Tell(Checker.Query(h, admin)) + " || myself: " + Tell(Checker.Query(h, null)));
+            Diag("quser", "/server:" + h); Diag("net", "use \\\\" + h + "\\IPC$ /user:rdptest1 " + pass); Diag("quser", "/server:" + h); Diag("net", "use \\\\" + h + "\\IPC$ /delete");
+        }
+        Diag("sc", "query TermService"); Diag("cmd", "/c dir \\\\.\\pipe\\ | findstr /i \"LSM TermSrv WinStation\"");
         Console.WriteLine("wrong password: " + Tell(Checker.Query(host, new Login { User = "rdptest1", Password = "x" })));
         Console.WriteLine("as myself: " + Tell(Checker.Query(host, null)));
 
