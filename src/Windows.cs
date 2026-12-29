@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -205,6 +206,19 @@ namespace RdpStudio
                 Cards.Row("PC", "Add :port if it isn't the usual 3389.", address),
                 Cards.Row("Name", "What the tile says.", name),
                 Cards.Row("Category", "", Choice.Box(pc.Category, v => pc.Category = v, cats.ToArray()))));
+            var tail = Choice.Free(pc.Tail, new string[0], v => { pc.Tail = v.Trim().Split(' ').Last(); error.Text = ""; });
+            tail.MinWidth = 260;
+            Task.Run(() => Tailscale.Pcs()).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => { foreach (string n in t.Result) tail.Items.Add(n); })));
+            var rule = new Border();
+            Action rules = () => rule.Child = pc.Routes == null ? null : new RuleBox(pc.Routes, () => error.Text = "");
+            var which = new StackPanel();
+            which.Children.Add(Cards.Row("Which address", "", Choice.Box(pc.Routes == null ? "" : "own", v => { pc.Routes = v == "" ? null : pc.Routes ?? Route.Default(); rules(); }, "", "Like its category", "own", "Its own rule")));
+            which.Children.Add(rule);
+            body.Children.Add(new Border { Height = 12 });
+            body.Children.Add(Cards.Card(
+                Cards.Row("Tailscale address", "The same PC on your tailnet. Optional.", tail),
+                which));
+            rules();
             var gap = new Border { Height = 12 };
             body.Children.Add(gap);
             password.IsEnabled = true;
@@ -289,6 +303,8 @@ namespace RdpStudio
             {
                 if (pc.Address == "") { Page(General); error.Text = "Type the PC's name or address."; return; }
                 if (Uri.CheckHostName(pc.Host) == UriHostNameType.Unknown) { Page(General); error.Text = "\"" + pc.Address + "\" isn't a PC's name or address."; return; }
+                if (pc.Tail != "" && Uri.CheckHostName(Pc.HostOf(pc.Tail)) == UriHostNameType.Unknown) { Page(General); error.Text = "\"" + pc.Tail + "\" isn't an address."; return; }
+                if (pc.Routes != null && !RuleBox.Clean(pc.Routes)) { Page(General); error.Text = "Pick an address for the rule."; return; }
                 string size = pc["app:size"]; int w, h;
                 if (size != "" && !RdpFile.Size(size, out w, out h)) { Page(Options.Display); error.Text = "Type the window size like 1600x900."; return; }
                 if (passwordTouched && password.Password != "" && pc.User == "") { Page(General); error.Text = "A saved password needs a user name."; return; }
@@ -304,6 +320,47 @@ namespace RdpStudio
         }
     }
 
+    /// <summary>A rule for the address: line by line which network means which address, and what happens otherwise.</summary>
+    public class RuleBox : StackPanel
+    {
+        readonly List<Route> rule;
+        readonly Action changed;
+
+        public RuleBox(List<Route> rule, Action changed) { this.rule = rule; this.changed = changed; Show(); }
+
+        /// <summary>Drops empty lines. False: no address is left.</summary>
+        public static bool Clean(List<Route> rule)
+        {
+            for (int i = rule.Count - 2; i >= 0; i--) if (rule[i].On.Trim(' ', ',') == "") rule.RemoveAt(i);
+            return rule.Any(r => r.Use != "");
+        }
+
+        void Show()
+        {
+            Children.Clear();
+            if (rule.Count == 0 || rule[rule.Count - 1].On != "") rule.Add(new Route { Use = "" });          // the last line is always "otherwise"
+            IEnumerable<string> names = Net.Now.Networks.Concat(Net.Known(3)).Concat(Net.Now.Adapters).Distinct(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < rule.Count - 1; i++)
+            {
+                Route r = rule[i];
+                var line = new StackPanel { Orientation = Orientation.Horizontal };
+                ComboBox on = Choice.Free(r.On, names, v => { r.On = v.Trim(); changed(); }), use = Choice.Box(r.Use, v => { r.Use = v; changed(); }, Route.Usual, "PC address", Route.Tail, "Tailscale address");
+                on.MinWidth = on.MaxWidth = 170; use.MinWidth = 160; use.Margin = new Thickness(8, 0, 4, 0);
+                System.Windows.Automation.AutomationProperties.SetName(on, "Network or adapter"); System.Windows.Automation.AutomationProperties.SetName(use, "Address");
+                Button x = UI.Button("", "Ghost", () => { rule.Remove(r); Show(); changed(); }, "iTrash"); x.ToolTip = "Remove";
+                line.Children.Add(on); line.Children.Add(use); line.Children.Add(x);
+                Children.Add(Cards.Row(i == 0 ? "On" : "Or on", i == 0 ? "Wi-Fi, network or adapter" : "", line));
+            }
+            Route rest = rule[rule.Count - 1];
+            ComboBox last = Choice.Box(rest.Use, v => { rest.Use = v; changed(); }, Route.Usual, "PC address", Route.Tail, "Tailscale address", "", "Nothing, gray it out");
+            last.MinWidth = 160;
+            Children.Add(Cards.Row("Otherwise", "", last));
+            Button add = UI.Button("Add a network", "Ghost", () => { rule.Insert(rule.Count - 1, new Route()); Show(); changed(); }, "iPlus");
+            add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(8, 0, 0, 8);
+            Children.Add(add);
+        }
+    }
+
     public class CategoryWindow : Window
     {
         public Category Result;
@@ -312,6 +369,7 @@ namespace RdpStudio
         {
             Result = c ?? new Category();
             string when = Result.When, what = Result.What;
+            List<Route> routes = Result.Routes.Count > 0 ? Route.Copy(Result.Routes) : Route.Default();
             Owner = owner;
             Title = c == null ? "New category" : "Edit category";
             Icon = UI.AppIcon(); Width = 560; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
@@ -325,15 +383,16 @@ namespace RdpStudio
             Action show = null;
             show = () =>
             {
-                bool network = when == Category.Network, adapter = when == Category.Adapter;
-                slot.Visibility = network || adapter ? Visibility.Visible : Visibility.Collapsed;
+                bool network = when == Category.Network, adapter = when == Category.Adapter, rule = when == Category.Rule;
+                slot.Visibility = network || adapter || rule ? Visibility.Visible : Visibility.Collapsed;
                 Action state = () =>
                 {
                     string why;
-                    bool ok = new Category { When = when, What = what }.Available(Net.Now, out why);
+                    bool ok = new Category { When = when, What = what, Routes = routes }.Available(Net.Now, out why);
                     now.Text = when == Category.Always ? "" : (network || adapter) && what.Trim() == "" ? (network ? "Connected now: " + (Net.Now.Networks.Count == 0 ? "nothing" : string.Join(", ", Net.Now.Networks)) : "")
                         : "Right now: " + why + (ok ? ", so it's available." : ", so it's grayed out.");
                 };
+                if (rule) slot.Child = new RuleBox(routes, () => { error.Text = ""; state(); });
                 if (network || adapter)
                 {
                     IEnumerable<string> names = network ? Net.Now.Networks.Concat(Net.Known(3)).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -344,7 +403,7 @@ namespace RdpStudio
                 }
                 state();
             };
-            ComboBox kind = Choice.Box(when, v => { if (v != when) what = ""; when = v; show(); }, Category.Always, "Always", Category.Network, "Connected to a network", Category.Tailscale, "Connected to Tailscale", Category.Adapter, "Connected to another VPN or adapter");
+            ComboBox kind = Choice.Box(when, v => { if (v != when) what = ""; when = v; show(); }, Category.Always, "Always", Category.Network, "Connected to a network", Category.Tailscale, "Connected to Tailscale", Category.Adapter, "Connected to another VPN or adapter", Category.Rule, "A rule picks the address");
             kind.MinWidth = 260;
             var rows = new StackPanel();
             rows.Children.Add(Cards.Row("Name", "", name)); rows.Children.Add(Cards.Row("Available when", "Otherwise its connections are grayed out.", kind)); rows.Children.Add(slot);
@@ -355,7 +414,8 @@ namespace RdpStudio
                 if (n == "") { error.Text = "Give the category a name."; return; }
                 if (Store.Categories.Any(x => x != c && x.Name.Equals(n, StringComparison.CurrentCultureIgnoreCase))) { error.Text = "There is already a category called " + n + "."; return; }
                 if ((when == Category.Network || when == Category.Adapter) && what.Trim(' ', ',') == "") { error.Text = "Pick or type the " + (when == Category.Network ? "network" : "adapter") + "."; return; }
-                Result.Name = n; Result.When = when; Result.What = what.Trim();
+                if (when == Category.Rule && !RuleBox.Clean(routes)) { error.Text = "Pick an address for the rule."; return; }
+                Result.Name = n; Result.When = when; Result.What = what.Trim(); Result.Routes = when == Category.Rule ? routes : new List<Route>();
                 DialogResult = true;
             }), cancel = UI.Button("Cancel", null, Close);
             save.IsDefault = true; cancel.IsCancel = true;
@@ -425,20 +485,32 @@ namespace RdpStudio
             Icon = UI.AppIcon(); Width = 560; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
             WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
             Theme.Attach(this);
-            bool force = false; string where = "desktop";
+            bool force = false; string where = "desktop", kind = "", on = Net.Now.Networks.FirstOrDefault() ?? "";
+            Func<string> via = () => kind != "-lan=" ? kind : on.Trim(' ', ',', '"') == "" ? "-lan" : "-lan=\"" + on.Trim(' ', ',', '"') + "\"";
             string room = pc["app:room"];
             var name = new TextBox { Text = pc.Title, MinWidth = 260 };
             var command = new TextBox { IsReadOnly = true, FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 13 };
             TextBlock error = UI.Text("", 12, "Bad");
-            Action show = () => { command.Text = Program.File_ + ".exe " + Command.For(pc, Store.Pcs, force); };
+            Action show = () => { command.Text = Program.File_ + ".exe " + Command.For(pc, Store.Pcs, force, via()); };
             name.TextChanged += (s, e) => error.Text = "";
             var body = new StackPanel { Margin = new Thickness(24, 14, 24, 20) };
             TextBlock head = UI.Text("Shortcut to " + pc.Title, 20, "Text", true); head.Margin = new Thickness(0, 0, 0, 12);
             body.Children.Add(head);
-            body.Children.Add(Cards.Card(
+            var address = new StackPanel();
+            if (pc.Tail != "")
+            {
+                ComboBox net = Choice.Free(on, Net.Now.Networks.Concat(Net.Known(3)).Concat(Net.Now.Adapters).Distinct(StringComparer.OrdinalIgnoreCase), v => { on = v; show(); });
+                net.MinWidth = 260;
+                DockPanel pick = Cards.Row("PC address on", "Wi-Fi, network or adapter", net); pick.Visibility = Visibility.Collapsed;
+                address.Children.Add(Cards.Row("Address", "", Choice.Box("", v => { kind = v; pick.Visibility = v == "-lan=" ? Visibility.Visible : Visibility.Collapsed; show(); },
+                    "", "Like the connection", "-lan=", "By network, else Tailscale", "-lan", "Always the PC address", "-tailscale", "Always Tailscale")));
+                address.Children.Add(pick);
+            }
+            body.Children.Add(Cards.Card(new UIElement[] {
                 Cards.Row("Name", "", name),
+                address,
                 Cards.Row("Put it", "", Choice.Box(where, v => where = v, "desktop", "On the desktop", "start", "In the Start menu", "choose", "Somewhere else…")),
-                Cards.Row("Connect without asking", "Whoever is using it is " + (room == "signout" ? "signed out, and unsaved work is lost." : room == "windows" ? "asked by Windows, with 30 seconds to say no." : "disconnected. Their programs stay open.") + " That's what this connection's sign-in check is set to.", Cards.Switch("Connect without asking", false, v => { force = v; show(); }))));
+                Cards.Row("Connect without asking", "Whoever is using it is " + (room == "signout" ? "signed out, and unsaved work is lost." : room == "windows" ? "asked by Windows, with 30 seconds to say no." : "disconnected. Their programs stay open.") + " That's what this connection's sign-in check is set to.", Cards.Switch("Connect without asking", false, v => { force = v; show(); })) }.Where(x => x != address || address.Children.Count > 0).ToArray()));
             TextBlock label = UI.Text("Command line", 12, "Text2"); label.Margin = new Thickness(0, 14, 0, 6);
             body.Children.Add(label); body.Children.Add(command);
             Button go = UI.Button("Create", "Primary", () =>
@@ -453,7 +525,7 @@ namespace RdpStudio
                     file = d.FileName;
                 }
                 else if (File.Exists(file) && !Dialogs.Ask(this, "Replace " + n + "?", "There is already a shortcut with that name.", "Replace", false)) return;
-                try { Shortcut.Create(file, Command.For(pc, Store.Pcs, force), "Connect to " + pc.Title + " with " + Program.Name); DialogResult = true; }
+                try { Shortcut.Create(file, Command.For(pc, Store.Pcs, force, via()), "Connect to " + pc.Title + " with " + Program.Name); DialogResult = true; }
                 catch (Exception e) { error.Text = "It couldn't be saved there: " + e.Message; }
             }), cancel = UI.Button("Cancel", null, Close);
             go.IsDefault = true; cancel.IsCancel = true;
@@ -469,7 +541,7 @@ namespace RdpStudio
     {
         public bool Canceled;
 
-        public WaitWindow(Pc pc)
+        public WaitWindow(Pc pc, string what)
         {
             Title = Program.Name; Icon = UI.AppIcon(); Width = 380; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Theme.Attach(this);
@@ -477,7 +549,7 @@ namespace RdpStudio
             Button cancel = UI.Button("Cancel", null, Close); cancel.IsCancel = true; cancel.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(cancel, Dock.Right);
             var t = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            t.Children.Add(UI.Text(pc.Title, 16, "Text", true)); t.Children.Add(UI.Text("Checking who is signed in…", 12, "Text2"));
+            t.Children.Add(UI.Text(pc.Title, 16, "Text", true)); t.Children.Add(UI.Text(what, 12, "Text2"));
             body.Children.Add(cancel); body.Children.Add(t);
             Content = body;
             Closed += (s, e) => Canceled = true;

@@ -23,6 +23,8 @@ static class Tests
     [STAThread]
     static int Main(string[] args)
     {
+        if (Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly().Location).StartsWith("tailscale")) return FakeTailscale(args);
+        if (args.Contains("--tailscale")) return RealTailscale();
         Directory.CreateDirectory(@"build\shots");
         try
         {
@@ -124,6 +126,32 @@ static class Tests
         Func<int, int, int, int, System.Drawing.Rectangle> box = (bx, by, bw, bh) => new System.Drawing.Rectangle(bx, by, bw, bh); var m3 = new[] { box(0, 0, 100, 80), box(-50, 0, 50, 80), box(100, 0, 100, 90) };
         Eq(SessionForm.Monitors("1,0", m3), box(-50, 0, 150, 80), "two of three"); Eq(SessionForm.Monitors("", m3), box(-50, 0, 250, 90), "all"); Eq(SessionForm.Monitors("7", m3), box(-50, 0, 250, 90), "one that isn't there");
 
+        // the address by network
+        Func<string, Command> cl = l => Command.Parse(l.Split('|'));
+        Command c1 = cl("-mediapc|-lan=Home 5G|-force"); Ok(c1.Name == "mediapc" && c1.Force && c1.Rule.Count == 2 && c1.Rule[0].On == "Home 5G" && c1.Rule[1].Use == Route.Tail, "a shortcut's own rule");
+        Ok(cl("-mediapc|-lan").Rule.Count == 1 && cl("-mediapc|-tailscale").Rule[0].Use == Route.Tail && cl("-lan").Name == "lan" && cl("-lan").Rule == null, "always one address, and a connection called LAN");
+        Store.Data = new Data(); var cat = new Category { Name = "Home PCs", When = Category.Rule, Routes = { new Route { On = "Home, Dock" }, new Route { Use = Route.Tail } } }; Store.Categories.Add(cat);
+        var media = new Pc { Name = "Media PC", Address = "192.168.1.10", Tail = "100.64.0.5", User = "anna", Category = cat.Id }; Store.Pcs.Add(media);
+        Eq(Command.For(media, Store.Pcs, true, "-lan=\"Home\""), "-mediapc -lan=\"Home\" -force", "its command line");
+        Directory.CreateDirectory(@"build\fake"); string state = @"build\fake\state.txt"; File.Copy(System.Reflection.Assembly.GetEntryAssembly().Location, @"build\fake\tailscale.exe", true); File.Copy(@"build\" + Program.File_ + ".exe", @"build\fake\" + Program.File_ + ".exe", true);
+        string folder = Tailscale.Folder; var real = Tailscale.Connected;
+        Func<Pc, string> at = p => { Way w = Way.Of(p); return (w.Ok ? "" : "no ") + w.Address + (w.Start ? " start" : "") + ", " + w.Why; };
+        Net.Now = new Net { Networks = { "Home 2" } }; Eq(at(media), "192.168.1.10, Connected to Home", "at home"); Net.Now = new Net { Adapters = { "dock" } }; Eq(at(media), "192.168.1.10, Connected to Dock", "by adapter");
+        Net.Now = new Net { Networks = { "Cafe" }, Tailscale = true }; Eq(at(media), "100.64.0.5, Over Tailscale", "elsewhere");
+        Net.Now = new Net(); Tailscale.Folder = "nowhere"; Eq(at(media), "no 192.168.1.10, Tailscale isn't installed", "no Tailscale"); string y; Ok(!cat.Available(Net.Now, out y), "category grayed out"); Eq(Tailscale.Ensure(() => false), "Tailscale isn't installed on this PC.", "says so");
+        Tailscale.Folder = Path.GetFullPath(@"build\fake"); Eq(at(media), "100.64.0.5 start, Starts Tailscale first", "Tailscale is off"); Ok(cat.Available(Net.Now, out y), "category available");
+        media.Tail = ""; Eq(at(media), "no 192.168.1.10, No Tailscale address yet", "no second address"); media.Tail = "100.64.0.5"; cat.Routes[1].Use = ""; Eq(at(media), "no 192.168.1.10, Not connected to Home or Dock", "nothing otherwise");
+        media.Routes = new List<Route> { new Route { Use = Route.Tail } }; Eq(at(media), "100.64.0.5 start, Starts Tailscale first", "its own rule wins");
+        Data back = Store.Parse(Store.Write(Store.Data)); Ok(back.Pcs[0].Tail == "100.64.0.5" && back.Pcs[0].Routes[0].Use == Route.Tail && back.Categories[0].Routes[0].On == "Home, Dock" && back.Pcs[0].Main == null, "saved and read");
+        Tailscale.Connected = () => File.ReadAllText(state) == "Running";
+        File.WriteAllText(state, "Stopped"); Eq(Tailscale.Ensure(() => false), null, "turned on"); Eq(File.ReadAllText(state), "Running", "with tailscale up"); Eq(string.Join(",", Tailscale.Pcs()), "mediapc 100.64.0.5", "the PCs it knows");
+        File.WriteAllText(state, "Refuses"); Eq(Tailscale.Ensure(() => false), "Tailscale says: access denied", "it refuses"); File.WriteAllText(state, "NeedsLogin"); Ok(Tailscale.Ensure(() => false).Contains("sign in"), "needs a sign-in"); File.WriteAllText(state, "Starting"); Ok(Tailscale.Ensure(() => false, 3).Contains("didn't connect in 3"), "too slow"); Eq(Tailscale.Ensure(() => true), "", "canceled");
+        Tailscale.Folder = folder; Tailscale.Connected = real;
+        // one password for one PC, whichever address
+        Logins.Save(media, "m1"); Pc over = media.At(media.Tail); Ok(over.Host == "100.64.0.5" && over.Title == "Media PC" && Logins.For(over).Password == "m1", "the same password over Tailscale");
+        Logins.Put("TERMSRV/100.64.0.5", "ben", "b"); Ok(Logins.Mixed(over) && !Logins.Mixed(media) && Logins.For(over).Password == "m1", "another user's entry there"); Logins.Put("TERMSRV/100.64.0.5", "PC\\anna", "m2"); Eq(Logins.For(media).Password, "m2", "typed when it went over Tailscale");
+        Logins.Delete(media); Ok(Logins.Get("TERMSRV/100.64.0.5") == null && Logins.For(over) == null, "all forgotten");
+
         // conditions
         string why; var n = new Net { Networks = { "Home 2" }, Adapters = { "Ethernet" } };
         Ok(new Category { When = "network", What = "Work, Home" }.Available(n, out why), "one of two networks, renamed by Windows"); Eq(why, "Connected to Home", "why");
@@ -169,7 +197,7 @@ static class Tests
         var tail = new Category { Name = "Tailscale", When = Category.Tailscale };
         Store.Categories.Add(lan); Store.Categories.Add(tail);
         Action<string, string, Category, CheckResult> add = (n, a, c, r) => Store.Pcs.Add(new Pc { Name = n, Address = a, Category = c == null ? "" : c.Id, Last = r });
-        add("Living room", "192.168.1.20", lan, R(P("anna", 0.2)));
+        add("Living room", "192.168.1.20", lan, R(P("anna", 0.2))); Store.Pcs[0].Tail = "100.101.102.105";
         add("Workshop", "192.168.1.21", lan, R(P("ben", 84, true, true)));
         add("Media server", "192.168.1.10", lan, R());
         add("Laptop", "192.168.1.34", lan, new CheckResult());
@@ -196,6 +224,7 @@ static class Tests
                 var e = new EditorWindow(null, Store.Pcs[0], false); e.Show(); e.Page(page); Shot(e, "edit-" + page.Replace(" ", "-").ToLower() + x); e.Close();
             }
             var c = new CategoryWindow(null, Store.Categories[0]); c.Show(); Shot(c, "category" + x); c.Close();
+            c = new CategoryWindow(null, new Category { Name = "Home PCs", When = Category.Rule }); c.Show(); Shot(c, "rule" + x); c.Close();
             var r = new RoomWindow(null, Store.Pcs[0], new List<Person> { P("anna", 12) }, false, "disconnect"); r.Show(); Shot(r, "ask" + x); r.Close();
             var sc = new ShortcutWindow(null, Store.Pcs[0]); sc.Show(); Shot(sc, "shortcut" + x); sc.Close();
             var t = new AllowWindow(null, false); t.Show(); Shot(t, "this-pc" + x); t.Close();
@@ -233,6 +262,27 @@ static class Tests
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
+    /// <summary>A copy of this program called tailscale.exe, which says what state.txt next to it says.</summary>
+    static int FakeTailscale(string[] args)
+    {
+        string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "state.txt"), state = File.ReadAllText(f);
+        if (args[0] == "status") { Console.WriteLine("{\n  \"Version\": \"1\",\n  \"BackendState\": \"" + state.Replace("Refuses", "Stopped") + "\",\n  \"Self\": { \"HostName\": \"me\", \"TailscaleIPs\": [\"100.64.0.1\"] },\n  \"Peer\": {\n    \"nodekey:1\": {\n      \"HostName\": \"mediapc\",\n      \"TailscaleIPs\": [\n        \"100.64.0.5\",\n        \"fd7a::5\"\n      ]\n    }\n  }\n}"); return 0; }
+        if (args[0] != "up" || args.Length != 1) return 2;
+        if (state == "Refuses") { Console.Error.WriteLine("access denied"); return 1; }
+        File.WriteAllText(f, "Running"); return 0;
+    }
+
+    /// <summary>With the real Tailscale installed: what it says here, where nobody is signed in to it.</summary>
+    static int RealTailscale()
+    {
+        Console.WriteLine("installed: " + Tailscale.Installed + ", connected: " + Tailscale.Connected());
+        foreach (string s in new[] { "as installed", "service stopped" })
+        {
+            if (s != "as installed") Run("net", "stop Tailscale");
+            var t = Stopwatch.StartNew(); Console.WriteLine("REAL TAILSCALE, " + s + ": " + (Tailscale.Ensure(() => false, 25) ?? "connected") + " (" + t.Elapsed.TotalSeconds.ToString("0") + " s)");
+        }
+        return 0;
+    }
     static string Tell(CheckResult r)
     {
         return (r.Known ? "known" : "NOT KNOWN: " + r.Problem) + (r.Server ? ", server" : "") + string.Concat(r.People.Select(p => " | " + p.Id + " " + p.User + "@" + p.Domain + " " + p.Station + " active=" + p.Active + " locked=" + p.Locked + " idle=" + p.Idle + " since=" + p.Since));
@@ -313,7 +363,8 @@ static class Tests
         Action<int> ms = n => Wait(n, () => false);
         int self_ = Process.GetCurrentProcess().Id; System.Drawing.Rectangle whole = System.Windows.Forms.Screen.PrimaryScreen.Bounds; string filled = " " + whole.X + "," + whole.Y + " " + whole.Width + "x" + whole.Height;
         Pc big = pc.Copy(); big.Id = "big"; big.Name = "Big"; big["screen mode id"] = "2"; big["pinconnectionbar"] = "1"; big["keyboardhook"] = "0";      // Windows ignores Ctrl+Alt+Break from a program while keys go to the other PC
-        s = new SessionForm(big); s.Start(System.Windows.Forms.Screen.PrimaryScreen); Wait(40000, () => s.State == "signed in"); ms(5000);
+        big.Address = "nas.invalid"; big.Tail = host; Logins.Save(big, pass);       // by its second address, with the password kept under the first
+        s = new SessionForm(big.At(host)); s.Start(System.Windows.Forms.Screen.PrimaryScreen); Wait(40000, () => s.State == "signed in"); ms(5000);
         Screen("live-full"); Eq(Desk.Windows(self_), "Big - " + Program.Name + filled, "full screen is one window"); Console.WriteLine("bar: " + Desk.Bar(0, ms) + ", turned down: " + string.Join(" / ", s.Refused));
         Action<string, bool> now = (what, isFull) => { ms(3000); string l = Desk.Windows(self_); Console.WriteLine(what + ": " + l); Ok(l.StartsWith("Big") && !l.Contains("|") && l.EndsWith(filled) == isFull, what); };
         Ok(Desk.Bar(2, ms).Contains("clicked"), "the bar is there"); now("restore on the bar", false); Screen("live-full-left");
@@ -321,7 +372,9 @@ static class Tests
         Desk.Bar(3, ms); ms(2500); Eq(s.WindowState, System.Windows.Forms.FormWindowState.Minimized, "minimize on the bar"); s.Front(); now("back from the taskbar", true); Screen("live-full-again");
         Desk.Bar(1, ms); Wait(12000, () => s.State.StartsWith("ended")); ms(1000); Eq(Desk.Windows(self_), "", "closed on the bar, nothing is left behind"); Screen("live-full-ended");
         big["use multimon"] = "1"; big["selectedmonitors"] = "0"; Store.Pcs.Add(big); File.WriteAllBytes(Path.ChangeExtension(exe, ".json"), Store.Write(Store.Data)); Store.Pcs.Remove(big);
-        Process fs = Process.Start(exe, "-big -force"); ms(20000); Screen("live-full-shortcut"); Eq(Desk.Windows(fs.Id), "Big - " + Program.Name + filled, "full screen from a shortcut, with all monitors on");
+        // by the rule of the shortcut: on this adapter the usual address, which is the one that works
+        string here_ = Net.Read().Adapters.First(); big.Address = host; big.Tail = "100.64.0.9"; big.Routes = new List<Route> { new Route { Use = Route.Tail } }; File.WriteAllBytes(Path.ChangeExtension(exe, ".json"), Store.Write(new Data { Pcs = { big } }));
+        Process fs = Process.Start(exe, "-big -lan=\"nosuch, " + here_ + "\" -force"); ms(20000); Screen("live-full-shortcut"); Eq(Desk.Windows(fs.Id), "Big - " + Program.Name + filled, "full screen from a shortcut, with all monitors on");
 
         // two users on one PC, one connection each, with Windows' own entry for the PC holding the second one
         const string win = "TERMSRV/" + host; 

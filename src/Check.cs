@@ -409,9 +409,11 @@ namespace RdpStudio
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredDelete(string target, int type, int flags);
         [DllImport("advapi32.dll")] static extern void CredFree(IntPtr p);
 
-        static string Windows(Pc pc) { return "TERMSRV/" + pc.Host; }
+        static string Windows(string host) { return "TERMSRV/" + host; }
+        /// <summary>Every name and address of the same PC: Windows remembers a password for each one apart.</summary>
+        static string[] Hosts(Pc pc) { return new[] { pc.Host, Pc.HostOf(pc.Main ?? ""), Pc.HostOf(pc.Tail) }.Where(h => h != "").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(); }
         /// <summary>With the port, because behind one address each port can be another PC.</summary>
-        static string Own(Pc pc) { return (Program.File_ + "/" + pc.Host + (pc.Port == 3389 ? "" : ":" + pc.Port) + "/" + pc.User).ToLowerInvariant(); }
+        static string Own(Pc at) { Pc pc = at.Main == null ? at : new Pc { Address = at.Main, User = at.User }; return (Program.File_ + "/" + pc.Host + (pc.Port == 3389 ? "" : ":" + pc.Port) + "/" + pc.User).ToLowerInvariant(); }
 
         public static Login Get(string target)
         {
@@ -437,14 +439,21 @@ namespace RdpStudio
             return a.Equals(b, StringComparison.OrdinalIgnoreCase);
         }
 
-        static IEnumerable<Pc> Others(Pc pc) { return Store.Pcs.Where(p => p.Id != pc.Id && p.Host.Equals(pc.Host, StringComparison.OrdinalIgnoreCase)); }
+        static IEnumerable<Pc> Others(Pc pc) { return Store.Pcs.Where(p => p.Id != pc.Id && Hosts(p).Intersect(Hosts(pc), StringComparer.OrdinalIgnoreCase).Any()); }
 
         /// <summary>Windows' entry for this PC, unless it is another user's. Without a user name here: unless another connection has that user.</summary>
         static Login Shared(Pc pc, out bool someoneElses)
         {
-            Login l = pc.Host == "" ? null : Get(Windows(pc));
-            someoneElses = l != null && (pc.User != "" ? !Match(pc.User, l.User) : Others(pc).Any(p => p.User != "" && Match(p.User, l.User)));
-            return someoneElses ? null : l;
+            Login best = null;
+            someoneElses = false;
+            foreach (string h in Hosts(pc))
+            {
+                Login l = Get(Windows(h));
+                if (l == null) continue;
+                if (pc.User != "" ? !Match(pc.User, l.User) : Others(pc).Any(p => p.User != "" && Match(p.User, l.User))) { if (h == pc.Host) someoneElses = true; }
+                else if (best == null || l.Written > best.Written) best = l;
+            }
+            return best;
         }
 
         /// <summary>True when Windows, left to itself, would sign this connection in as someone else.</summary>
@@ -486,7 +495,8 @@ namespace RdpStudio
         public static void Delete(Pc pc)
         {
             bool b;
-            if (Shared(pc, out b) != null) Remove(Windows(pc));
+            Login l = Shared(pc, out b);
+            foreach (string h in Hosts(pc)) { Login x = Get(Windows(h)); if (l != null && x != null && Match(x.User, l.User)) Remove(Windows(h)); }
             if (pc.User != "") Remove(Own(pc));
         }
 

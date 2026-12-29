@@ -12,24 +12,81 @@ using System.Windows.Threading;
 
 namespace RdpStudio
 {
+    /// <summary>One line of a rule: on this network, use that address.</summary>
+    [DataContract]
+    public class Route
+    {
+        public const string Usual = "pc", Tail = "tail";
+        [DataMember(Order = 0)] public string On = "";              // network or adapter names, separated by commas; empty: otherwise
+        [DataMember(Order = 1)] public string Use = Usual;
+
+        [OnDeserialized]
+        void Fix(StreamingContext c) { On = On ?? ""; Use = Use ?? Usual; }
+
+        public static List<Route> Copy(List<Route> l) { return l == null ? null : l.Select(r => new Route { On = r.On, Use = r.Use }).ToList(); }
+        public static string[] Split(string names) { return names.Split(',').Select(s => s.Trim()).Where(s => s != "").ToArray(); }
+
+        /// <summary>Here by its own address, elsewhere over Tailscale.</summary>
+        public static List<Route> Default() { return new List<Route> { new Route { On = Net.Now.Networks.FirstOrDefault() ?? "" }, new Route { Use = Tail } }; }
+
+        /// <summary>The first line that fits now, or null.</summary>
+        public static Route Pick(List<Route> rule, Net net, out string why)
+        {
+            why = "";
+            foreach (Route r in rule)
+            {
+                if (r.On == "") { if (r.Use == "") break; return r; }
+                string hit = Split(r.On).FirstOrDefault(n => net.Networks.Any(x => Category.SameNetwork(x, n)) || net.Adapters.Contains(n, StringComparer.OrdinalIgnoreCase));
+                if (hit != null) { why = "Connected to " + hit; return r; }
+            }
+            why = "Not connected to " + string.Join(" or ", rule.SelectMany(r => Split(r.On)).Distinct(StringComparer.OrdinalIgnoreCase));
+            return null;
+        }
+    }
+
+    /// <summary>How a connection reaches its PC right now.</summary>
+    public class Way
+    {
+        public bool Ok = true, Start;               // Start: Tailscale has to be started first
+        public string Why = "", Address;
+
+        /// <summary>rule: a shortcut's own one. Otherwise the connection's, otherwise its category's.</summary>
+        public static Way Of(Pc pc, List<Route> rule = null)
+        {
+            var w = new Way { Address = pc.Address };
+            Category c = Store.CategoryOf(pc);
+            rule = rule ?? pc.Routes ?? (c != null && c.When == Category.Rule ? c.Routes : null);
+            if (rule == null) { w.Ok = c == null || c.Available(Net.Now, out w.Why); return w; }
+            Route r = Route.Pick(rule, Net.Now, out w.Why);
+            if (r == null) { w.Ok = false; return w; }
+            if (r.Use != Route.Tail) return w;
+            if (pc.Tail == "") { w.Ok = false; w.Why = "No Tailscale address yet"; return w; }
+            if (!Net.Now.Tailscale && !Tailscale.Installed) { w.Ok = false; w.Why = "Tailscale isn't installed"; return w; }
+            w.Address = pc.Tail; w.Start = !Net.Now.Tailscale; w.Why = w.Start ? "Starts Tailscale first" : "Over Tailscale";
+            return w;
+        }
+    }
+
     [DataContract]
     public class Category
     {
-        public const string Always = "", Network = "network", Tailscale = "tailscale", Adapter = "adapter";
+        public const string Always = "", Network = "network", Tailscale = "tailscale", Adapter = "adapter", Rule = "rule";
 
         [DataMember(Order = 0)] public string Id = Guid.NewGuid().ToString("N").Substring(0, 8);
         [DataMember(Order = 1)] public string Name = "";
         [DataMember(Order = 2)] public string When = Always;
         [DataMember(Order = 3)] public string What = "";            // network or adapter names, separated by commas
 
+        [DataMember(Order = 4)] public List<Route> Routes = new List<Route>();       // for Rule: which address its PCs are reached by
+
         [OnDeserialized]
         void Fix(StreamingContext c)
         {
             if (string.IsNullOrEmpty(Id)) Id = Guid.NewGuid().ToString("N").Substring(0, 8);
-            Name = Name ?? ""; When = When ?? Always; What = What ?? "";
+            Name = Name ?? ""; When = When ?? Always; What = What ?? ""; Routes = Routes ?? new List<Route>();
         }
 
-        public string[] Names { get { return What.Split(',').Select(s => s.Trim()).Where(s => s != "").ToArray(); } }
+        public string[] Names { get { return Route.Split(What); } }
 
         /// <summary>Whether its PCs can be used now, and why (or why not).</summary>
         public bool Available(Net net, out string why)
@@ -48,12 +105,19 @@ namespace RdpStudio
                     hit = Names.FirstOrDefault(n => net.Adapters.Contains(n, StringComparer.OrdinalIgnoreCase));
                     why = hit != null ? hit + " is connected" : any + " isn't connected";
                     return hit != null;
+                case Rule:
+                    Route r = Route.Pick(Routes, net, out why);
+                    if (r == null) return false;
+                    if (r.Use != Route.Tail) return true;
+                    bool can = net.Tailscale || RdpStudio.Tailscale.Installed;
+                    why = net.Tailscale ? "Over Tailscale" : can ? "Starts Tailscale when needed" : "Tailscale isn't installed";
+                    return can;
                 default: why = ""; return true;
             }
         }
 
         /// <summary>Windows calls the same network "Home 2" after it has forgotten or doubted it.</summary>
-        static bool SameNetwork(string windows, string wanted)
+        public static bool SameNetwork(string windows, string wanted)
         {
             return Regex.IsMatch(windows, "^" + Regex.Escape(wanted) + @"( \d+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }

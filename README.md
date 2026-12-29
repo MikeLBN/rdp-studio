@@ -15,6 +15,7 @@ One small `.exe`, built on WPF and the .NET Framework that ship with Windows. No
 - **Asks before it connects.** If someone is using the PC, your rules decide: connect when they have been away for an hour, ask when they were there more recently, or never interrupt. All of it is adjustable, for every PC or for one.
 - **The options Windows hides:** scaling, resolution that follows the window, only some of your monitors, sound quality, relative mouse, Remote Credential Guard, Restricted Admin, keep-alive, leaving on your own after a while, and more. Each one is explained and marked.
 - **Defaults for every PC,** and only the differences per PC.
+- Rules that pick the address: the PC's own at home, Tailscale elsewhere. RDP Studio starts Tailscale when it has to.
 - Shortcuts that connect right away.
 - Reads and writes `.rdp` files. Drop yours on the window.
 - Follows Windows' light or dark mode and accent color.

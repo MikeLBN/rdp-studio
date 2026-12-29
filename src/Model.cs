@@ -18,27 +18,39 @@ namespace RdpStudio
         [DataMember(Order = 2)] public string Address = "";
         [DataMember(Order = 3)] public string User = "";
         [DataMember(Order = 5)] public string Category = "";
+        [DataMember(Order = 6)] public string Tail = "";                 // the same PC's address over Tailscale
+        [DataMember(Order = 7, EmitDefaultValue = false)] public List<Route> Routes;               // its own rule for the address; null: its category's
         /// <summary>Only what differs from the defaults.</summary>
         [DataMember(Order = 4)] public Dictionary<string, string> Set = new Dictionary<string, string>();
 
+        public string Main;                         // set on a copy that uses another address: the usual one, which passwords are kept under
         public CheckResult Last;                    // the latest answer, not saved
         public bool Checking;
+        public string Asked;                        // the address the latest answer is about
 
         public Pc Copy()
         {
-            return new Pc { Id = Id, Name = Name, Address = Address, User = User, Category = Category, Set = new Dictionary<string, string>(Set) };
+            return new Pc { Id = Id, Name = Name, Address = Address, User = User, Category = Category, Tail = Tail, Main = Main, Routes = Route.Copy(Routes), Set = new Dictionary<string, string>(Set) };
         }
-        public void Take(Pc p) { Name = p.Name; Address = p.Address; User = p.User; Category = p.Category; Set = new Dictionary<string, string>(p.Set); }
+        public void Take(Pc p) { Name = p.Name; Address = p.Address; User = p.User; Category = p.Category; Tail = p.Tail; Routes = Route.Copy(p.Routes); Set = new Dictionary<string, string>(p.Set); }
+
+        /// <summary>The same connection by another address. It keeps its options, its password and its place in the catalog.</summary>
+        public Pc At(string address)
+        {
+            Pc p = Copy(); p.Last = Last;
+            if (address != Address) { p.Main = Main ?? Address; p.Address = address; }
+            return p;
+        }
 
         public bool IsDefaults { get { return Id == DefaultsId; } }
-        public string Title { get { return Name != "" ? Name : Address; } }
+        public string Title { get { return Name != "" ? Name : Main ?? Address; } }
 
         /// <summary>The computer without the port. Handles name:port, 1.2.3.4:port and [ipv6]:port.</summary>
-        public string Host
+        public string Host { get { return HostOf(Address); } }
+        public static string HostOf(string address)
         {
-            get
             {
-                string a = Address.Trim();
+                string a = address.Trim();
                 if (a.StartsWith("[")) { int e = a.IndexOf(']'); return e > 0 ? a.Substring(1, e - 1) : a; }
                 int c = a.IndexOf(':');
                 return c >= 0 && a.LastIndexOf(':') == c ? a.Substring(0, c) : a;
@@ -79,7 +91,7 @@ namespace RdpStudio
         void Fix(StreamingContext c)
         {
             if (string.IsNullOrEmpty(Id)) Id = Guid.NewGuid().ToString("N").Substring(0, 8);
-            Name = Name ?? ""; Address = Address ?? ""; User = User ?? ""; Category = Category ?? "";
+            Name = Name ?? ""; Address = Address ?? ""; User = User ?? ""; Category = Category ?? ""; Tail = Tail ?? "";
             var known = new Dictionary<string, string>();
             foreach (var p in Set ?? known) if (Options.Get(p.Key) != null) known[p.Key] = p.Value;
             Set = known;
