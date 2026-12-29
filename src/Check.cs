@@ -442,7 +442,7 @@ namespace RdpStudio
     /// <summary>Run on the PC that should answer: lets administrators on the local network ask who is signed in. Undo puts back what was there.</summary>
     public static class AllowChecks
     {
-        const string Rule = Program.Name + " sign-in check";
+        const string Rule = Program.Name + " sign-in check", TailscaleRule = Rule + " (Tailscale)";
         const string Ts = @"SYSTEM\CurrentControlSet\Control\Terminal Server", Sys = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
         const string Rpc = "AllowRemoteRPC", Uac = "LocalAccountTokenFilterPolicy";
 
@@ -472,11 +472,16 @@ namespace RdpStudio
             {
                 string note = Note() ?? Rpc + "=" + Get(Ts, Rpc) + ";" + Uac + "=" + Get(Sys, Uac);
                 dynamic fw = Firewall();
-                try { fw.Rules.Remove(Rule); } catch (Exception) { }
-                dynamic r = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule"));
-                r.Name = Rule; r.Description = note; r.Protocol = 6; r.LocalPorts = "445"; r.RemoteAddresses = "LocalSubnet";
-                r.Direction = 1; r.Action = 1; r.Profiles = 3; r.Enabled = true;               // in, allow, domain + private networks
-                fw.Rules.Add(r);
+                foreach (string n in new[] { Rule, TailscaleRule }) try { fw.Rules.Remove(n); } catch (Exception) { }
+                foreach (bool tail in new[] { false, true })
+                {
+                    dynamic r = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule"));
+                    r.Name = tail ? TailscaleRule : Rule; r.Description = note; r.Protocol = 6; r.LocalPorts = "445"; r.Direction = 1; r.Action = 1; r.Enabled = true;
+                    // the local network where Windows trusts it, and Tailscale's own addresses
+                    if (tail) { r.LocalAddresses = "100.64.0.0/10,fd7a:115c:a1e0::/48"; r.RemoteAddresses = "100.64.0.0/10,fd7a:115c:a1e0::/48"; r.Profiles = 7; }
+                    else { r.RemoteAddresses = "LocalSubnet"; r.Profiles = 3; }
+                    fw.Rules.Add(r);
+                }
                 Put(Ts, Rpc, "1");
                 if (localAccounts) Put(Sys, Uac, "1");
                 Helper.Install();
@@ -498,7 +503,7 @@ namespace RdpStudio
                     if (p.Length == 2 && p[0] == Uac) Put(Sys, Uac, p[1]);
                 }
                 Helper.Remove();
-                Firewall().Rules.Remove(Rule);
+                foreach (string n in new[] { Rule, TailscaleRule }) Firewall().Rules.Remove(n);
                 return 0;
             }
             catch (Exception) { return 1; }

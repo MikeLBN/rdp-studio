@@ -430,7 +430,7 @@ namespace RdpStudio
             if (!on)
             {
                 body.Children.Add(Cards.Card(
-                    Cards.Row("What changes", "Windows answers questions about sessions from the network (AllowRemoteRPC), and the firewall lets PCs on the local network reach it (TCP 445, private and domain networks). Only administrators of this PC get an answer.", new Border()),
+                    Cards.Row("What changes", "Windows answers questions about sessions from the network (AllowRemoteRPC), and the firewall lets PCs on the local network and on Tailscale reach it (TCP 445). Only administrators of this PC get an answer.", new Border()),
                     Cards.Row("A small helper", "Windows doesn't keep track of how long someone at the PC itself has been away. A copy of this program in Program Files starts with every sign-in and answers that. It sleeps in between.", new Border()),
                     Cards.Row("For accounts that exist only on this PC", "Needed without a company domain. It gives this PC's own administrator accounts full rights over the network (LocalAccountTokenFilterPolicy), so they need good passwords.", Cards.Switch("Local accounts", LocalAccounts, v => LocalAccounts = v))));
             }

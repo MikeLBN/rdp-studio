@@ -22,7 +22,7 @@ The question goes to Windows on the other PC, the same way `query user` asks. Wi
 
 | Change | Why |
 |---|---|
-| Firewall rule for TCP 445, local network only, private and domain networks | The question arrives there |
+| Firewall rules for TCP 445: from the local network (private and domain networks), and from Tailscale | The question arrives there |
 | `AllowRemoteRPC` = 1 | Windows answers it |
 | `LocalAccountTokenFilterPolicy` = 1 (optional) | Administrator accounts that exist only on that PC count as administrators over the network. Not needed in a domain |
 | A small helper that starts with every sign-in, copied to Program Files | Windows doesn't record how long someone sitting at the PC has been away, only for remote sessions. The helper answers that when asked and sleeps in between |

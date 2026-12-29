@@ -118,7 +118,7 @@ namespace RdpStudio
             Switch("app:hardware", true, "Use the graphics card", "Turn it off if the remote picture is black, torn or flickers.", true);
 
             page = Security;
-            Choice("app:guard", "0", "Send my password to the remote PC", "Remote Credential Guard and Restricted Admin keep it here, so a hacked PC can't steal it. The remote PC has to allow them.", true,
+            Choice("app:guard", "0", "Send my password there", "Remote Credential Guard and Restricted Admin keep it here, so a hacked PC can't steal it. The remote PC has to allow them.", true,
                 "0", "Yes, like Windows does", "1", "No: Remote Credential Guard", "2", "No: Restricted Admin");
             Choice("authentication level", "2", "If the PC can't prove who it is", "", false, "2", "Warn me", "1", "Don't connect", "0", "Connect anyway");
             Switch("prompt for credentials", false, "Always ask for my password", "Even when one is saved.");
