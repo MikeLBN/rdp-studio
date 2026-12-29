@@ -28,12 +28,14 @@ jobs:
           "name=$((Get-Content NAME -Raw).Trim())" >> $env:GITHUB_OUTPUT
           (Get-Content src\App.cs -Raw -Encoding utf8).Replace('"0.0.0"', "`"$base.$n`"") | Set-Content src\App.cs -Encoding utf8BOM
       - name: Build
+        id: build
         shell: cmd
         run: build.bat
       - name: Test the rules and take pictures
         shell: cmd
         run: build\Tests.exe
       - name: Test a real session and the sign-in check
+        if: always() && steps.build.outcome == 'success'
         timeout-minutes: 5
         shell: cmd
         run: build\Tests.exe --live
