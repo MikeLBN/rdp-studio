@@ -133,7 +133,7 @@ namespace RdpStudio
         public SessionForm(Pc pc)
         {
             Pc = pc.Copy();
-            Text = pc.Title + " - " + Program.Name;
+            Text = Store.Label(pc) + " - " + Program.Name;
             using (var s = typeof(SessionForm).Assembly.GetManifestResourceStream("app.ico")) Icon = new System.Drawing.Icon(s);
             BackColor = System.Drawing.Color.Black;
             StartPosition = FormStartPosition.Manual;
@@ -158,7 +158,8 @@ namespace RdpStudio
             int w, h;
             if (!RdpFile.Size(Pc["app:size"], out w, out h)) { w = area.Width * 4 / 5; h = area.Height * 4 / 5; }
             ClientSize = new System.Drawing.Size(Math.Min(w, where.Bounds.Width), Math.Min(h, where.Bounds.Height));
-            Location = new System.Drawing.Point(Math.Max(area.X, area.X + (area.Width - Width) / 2), Math.Max(area.Y, area.Y + (area.Height - Height) / 2));
+            int step = Open.Count % 8 * 32;                                     // or the second window hides the first one
+            Location = new System.Drawing.Point(Math.Max(area.X, area.X + (area.Width - Width) / 2) + step, Math.Max(area.Y, area.Y + (area.Height - Height) / 2) + step);
             Show();
             rdp.CreateControl();
             ocx = rdp.GetOcx();
@@ -200,10 +201,10 @@ namespace RdpStudio
 
             // sign-in
             Login login = Logins.For(Pc);
-            string user = Pc.User != "" ? Pc.User : login != null ? login.User : "";
+            string user = login != null ? login.User : Pc.User;
             if (user != "") Set(ocx, "UserName", user);
             string guard = Pc["app:guard"];
-            bool ask = on("prompt for credentials");
+            bool ask = on("prompt for credentials") || (login == null && Logins.Mixed(Pc));      // else Windows takes the other user's password
             if (guard != "0") { extra("DisableCredentialsDelegation", true); extra(guard == "1" ? "RedirectedAuthentication" : "RestrictedLogon", true); }
             else if (login != null && !ask) Try("password", () => ns.PutClearTextPassword(login.Password));
             Try("AllowCredentialSaving", () => ns.PutAllowCredentialSaving(!on("public mode")));
@@ -323,7 +324,7 @@ namespace RdpStudio
         // ---- life of a session
 
         internal void Connected() { State = "connected"; }
-        internal void LoggedIn() { State = "signed in"; loggedIn = true; Follow(); }
+        internal void LoggedIn() { State = "signed in"; loggedIn = true; if (!Pc.On("public mode")) Logins.For(Pc); Follow(); }
 
         internal void Screen_(bool on) { full = on; Follow(); }
 
@@ -354,6 +355,7 @@ namespace RdpStudio
             try { more = Convert.ToInt32(Get(ocx, "ExtendedDisconnectReason")); } catch (Exception) { }
             State = "ended " + reason + "/" + more;
             if (idle) ended = "Disconnected because you were away for " + Say.Span(TimeSpan.FromMinutes(Pc.Num("app:idleout"))) + ".";
+            else if (!closing && !loggedIn && (reason == 3 || reason == 2 && more != 0) && Wanted(reason, more)) ended = "The other PC ended it before you were signed in. It may already have as many people as its Windows allows. (" + reason + "/" + more + ")";
             else if (!closing && !Wanted(reason, more))
                 try { ended = (ocx.GetType().InvokeMember("GetErrorDescription", System.Reflection.BindingFlags.InvokeMethod, null, ocx, new object[] { (uint)reason, (uint)more }) as string ?? "").Trim(); }
                 catch (Exception) { ended = "The connection ended (" + reason + ")."; }

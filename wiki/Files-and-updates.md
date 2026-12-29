@@ -1,4 +1,6 @@
 - Connections and options are in `RDPStudio.json` next to the program. Copy both to move them to another PC. Passwords don't move with them, because they are in Windows Credential Manager.
+- Several connections can go to the same PC with different users. Each user's password is kept on its own. When Windows itself has a password saved for that PC, it is used only for the user it belongs to.
+- **Open in Windows' own client** may ask for the password, because that client can keep only one per PC.
 - When there is a new version, the bottom left says *Update to v...*. Nothing changes until you click it.
 - `RDPStudio.exe --update` updates without a window.
 - Drop `.rdp` files on the window to add them, several at once if you like. Drop them on a category to put them there. The arrow at the top right opens them too. **Save as .rdp file** is in a PC's **...** menu. Windows shows a warning for `.rdp` files that aren't signed, so connecting from RDP Studio is simpler.

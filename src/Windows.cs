@@ -120,11 +120,10 @@ namespace RdpStudio
             ShowInTaskbar = false;
             Theme.Attach(this);
 
-            Login login = pc.IsDefaults ? null : Logins.Read(pc.Host);
-            if (login != null && login.Password != "") password.Password = Kept;
+            Dots();
             password.PasswordChanged += (s, e) => passwordTouched = true;
             password.GotKeyboardFocus += (s, e) => { if (!passwordTouched) { password.Clear(); passwordTouched = false; } };
-            password.LostKeyboardFocus += (s, e) => { if (!passwordTouched && login != null) { password.Password = Kept; passwordTouched = false; } };
+            password.LostKeyboardFocus += (s, e) => { if (!passwordTouched) Dots(); };
             passwordTouched = false;
 
             string[] icons = { "iPc", "iPersonClock", "iDisplay", "iDevices", "iSpeed", "iShield", "iConnect" };
@@ -184,14 +183,22 @@ namespace RdpStudio
         void Head(string s) { TextBlock t = UI.Text(s, 20, "Text", true); t.Margin = new Thickness(0, 6, 0, 12); body.Children.Add(t); }
         void Note(string s) { TextBlock t = UI.Text(s, 12, "Text2"); t.Margin = new Thickness(0, -6, 0, 12); body.Children.Add(t); }
 
+        /// <summary>The password saved for this PC and this user. A user name that only got its PC's name in front keeps it.</summary>
+        Login Saved()
+        {
+            return Logins.Find(pc) ?? (pc.User != "" && pc.Address.Equals(real.Address, StringComparison.OrdinalIgnoreCase) && Logins.Match(pc.User, real.User) ? Logins.Find(real) : null);
+        }
+
+        void Dots() { password.Password = !pc.IsDefaults && Saved() != null ? Kept : ""; passwordTouched = false; }
+
         void Details()
         {
             var address = new TextBox { Text = pc.Address, Tag = "Name or IP address", MinWidth = 260 };
-            address.TextChanged += (s, e) => { pc.Address = address.Text.Trim(); error.Text = ""; };
+            address.TextChanged += (s, e) => { pc.Address = address.Text.Trim(); error.Text = ""; if (!passwordTouched) Dots(); };
             var name = new TextBox { Text = pc.Name, Tag = "Optional", MinWidth = 260 };
             name.TextChanged += (s, e) => pc.Name = name.Text.Trim();
             var user = new TextBox { Text = pc.User, Tag = "Windows asks when empty", MinWidth = 260 };
-            user.TextChanged += (s, e) => pc.User = user.Text.Trim();
+            user.TextChanged += (s, e) => { pc.User = user.Text.Trim(); if (!passwordTouched) Dots(); };
             var cats = new List<string> { "", "None" };
             foreach (Category c in Store.Categories) { cats.Add(c.Id); cats.Add(c.Name); }
             body.Children.Add(Cards.Card(
@@ -205,7 +212,7 @@ namespace RdpStudio
             if (old != null) old.Children.Remove(password);
             body.Children.Add(Cards.Card(
                 Cards.Row("User name", "Also PC\\user, or name@example.com for a Microsoft account.", user),
-                Cards.Row("Password", "Kept in Windows Credential Manager, not in this program's file. Leave it empty and Windows asks.", password)));
+                Cards.Row("Password", "For this user on this PC. Kept in Windows Credential Manager, not in this program's file. Leave it empty and Windows asks.", password)));
             Loaded += (s, e) => { if (address.Text == "") address.Focus(); };
         }
 
@@ -284,16 +291,15 @@ namespace RdpStudio
                 if (Uri.CheckHostName(pc.Host) == UriHostNameType.Unknown) { Page(General); error.Text = "\"" + pc.Address + "\" isn't a PC's name or address."; return; }
                 string size = pc["app:size"]; int w, h;
                 if (size != "" && !RdpFile.Size(size, out w, out h)) { Page(Options.Display); error.Text = "Type the window size like 1600x900."; return; }
-                Login login = Logins.Read(pc.Host);
-                if (passwordTouched && password.Password != "")
-                {
-                    if (pc.User == "") { Page(General); error.Text = "A saved password needs a user name."; return; }
-                    Logins.Save(pc.Host, pc.User, password.Password);
-                }
-                else if (passwordTouched && login != null) Logins.Delete(pc.Host);
-                else if (login != null && login.Password != "" && pc.User != "" && pc.User != real.User && pc.Host == real.Host) Logins.Save(pc.Host, pc.User, login.Password);
+                if (passwordTouched && password.Password != "" && pc.User == "") { Page(General); error.Text = "A saved password needs a user name."; return; }
+                Login login = Saved();
+                if (passwordTouched && password.Password != "") Logins.Save(pc, password.Password);
+                else if (passwordTouched) Logins.Delete(pc);
+                else if (login != null && Logins.For(pc) == null) Logins.Save(pc, login.Password);
             }
+            Pc before = real.Copy();
             real.Take(pc);
+            if (!pc.IsDefaults && before.Address != "" && !(before.Address + "|" + before.User).Equals(pc.Address + "|" + pc.User, StringComparison.OrdinalIgnoreCase)) Logins.Drop(before, false);
             if (Owner != null) DialogResult = true; else Close();
         }
     }

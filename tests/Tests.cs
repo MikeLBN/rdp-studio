@@ -107,6 +107,19 @@ static class Tests
         Decision fd = Rules.Decide(fp, R(P("anna", 0)), "mike", true); Ok(fd.Act == Act.Connect && fd.Others.Count == 1 && fd.Room == "disconnect", "force makes room without asking");
         fd = Rules.Decide(fp, new CheckResult { Reachable = true }, "mike", true); Ok(fd.Act == Act.Connect && fd.Others.Count == 0, "force when it can't tell"); Eq(Rules.Decide(fp, R(P("mike", 0)), "mike", true).Others.Count, 0, "force and my own session");
 
+        // several users on one PC
+        Store.Data = new Data(); const string win = "TERMSRV/unit.test";
+        Func<string, Pc> add = u => { var x = new Pc { Address = "unit.test", User = u }; Store.Pcs.Add(x); return x; };
+        Func<Pc, string> pw = x => { Login l = Logins.For(x); return l == null ? "-" : l.User + ":" + l.Password; };
+        Pc an = add("anna"), be = add("ben"), no = add("");
+        Logins.Put(win, "PC\\ben", "old"); Eq(pw(an) + " " + pw(be) + " " + pw(no), "- PC\\ben:old -", "Windows' entry counts for its own user only"); Ok(Logins.Mixed(an) && Logins.Mixed(no) && !Logins.Mixed(be), "who would be mixed up");
+        Logins.Save(an, "a1"); Eq(pw(an) + " " + pw(be), "anna:a1 PC\\ben:old", "each its own"); Logins.Put(win, "anna", "a2"); Eq(pw(an) + " " + pw(be), "anna:a2 PC\\ben:old", "typed in Windows' window: newer, and the other one stays");
+        Logins.Save(an, "a3"); Eq(pw(an), "anna:a3", "typed here: newer again"); Pc an2 = add("ANNA"); Eq(pw(an2), "anna:a3", "a duplicate");
+        var port = new Pc { Address = "unit.test:3390", User = "ben" }; Logins.Save(port, "p"); Eq(pw(port) + " " + pw(be), "ben:p PC\\ben:old", "another port is another PC");
+        Store.Pcs.Remove(an2); Logins.Drop(an2, true); Eq(pw(an), "anna:a3", "deleting the duplicate"); Store.Pcs.Remove(an); Logins.Drop(an, true); Eq(pw(an) + " " + pw(be), "- PC\\ben:old", "deleting one user");
+        Logins.Delete(be); Logins.Delete(port); Ok(Logins.Get(win) == null && pw(be) == "-" && pw(port) == "-", "nothing left"); Eq(Store.Label(be), "unit.test (ben)", "tiles with the same name");
+        Ok(Logins.Match(".\\anna", "Anna") && Logins.Match("a\\anna", "anna") && !Logins.Match("a\\anna", "b\\anna") && !Logins.Match("anna", "ben"), "same user or not");
+
         // conditions
         string why; var n = new Net { Networks = { "Home 2" }, Adapters = { "Ethernet" } };
         Ok(new Category { When = "network", What = "Work, Home" }.Available(n, out why), "one of two networks, renamed by Windows"); Eq(why, "Connected to Home", "why");
@@ -216,6 +229,8 @@ static class Tests
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr FindWindow(string c, string title);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     static string Tell(CheckResult r)
     {
         return (r.Known ? "known" : "NOT KNOWN: " + r.Problem) + (r.Server ? ", server" : "") + string.Concat(r.People.Select(p => " | " + p.Id + " " + p.User + "@" + p.Domain + " " + p.Station + " active=" + p.Active + " locked=" + p.Locked + " idle=" + p.Idle + " since=" + p.Since));
@@ -225,14 +240,14 @@ static class Tests
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") { Console.WriteLine("only on the build machine"); return; }
         const string ts = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server", host = "127.0.0.2";
-        string pass = "Aa1!" + Guid.NewGuid().ToString("N").Substring(0, 9);
-        foreach (string u in new[] { "rdptest1", "rdptest2" }) { Eq(Run("net", "user " + u + " " + pass + " /add"), 0, "user " + u); Run("net", "localgroup \"Remote Desktop Users\" " + u + " /add"); }
+        string pass = "Aa1!" + Guid.NewGuid().ToString("N").Substring(0, 9), pass2 = "Bb2!" + Guid.NewGuid().ToString("N").Substring(0, 9);
+        foreach (string u in new[] { "rdptest1", "rdptest2" }) { Eq(Run("net", "user " + u + " " + (u == "rdptest1" ? pass : pass2) + " /add"), 0, "user " + u); Run("net", "localgroup \"Remote Desktop Users\" " + u + " /add"); }
         Run("net", "localgroup Administrators rdptest1 /add");
         Registry.SetValue(ts, "fDenyTSConnections", 0); Run("sc", "start TermService");
         Console.WriteLine("before: AllowRemoteRPC=" + Registry.GetValue(ts, "AllowRemoteRPC", null) + ", token filter=" + Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", null));
         Console.WriteLine("port 3389: " + Checker.Port(host, 3389, 3000) + ", 445: " + Checker.Port(host, 445, 3000));
         string ip = System.Net.Dns.GetHostAddresses(Environment.MachineName).First(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToString();
-        var admin = new Login { User = ".\\rdptest1", Password = pass }; var plain = new Login { User = "rdptest2", Password = pass };
+        var admin = new Login { User = ".\\rdptest1", Password = pass }; var plain = new Login { User = "rdptest2", Password = pass2 };
         Console.WriteLine("own address: " + Tell(Checker.Query(ip, admin)));
         // the machine under another name, so that Windows takes the way over the network
         File.AppendAllText(Environment.SystemDirectory + "\\drivers\\etc\\hosts", "\r\n" + ip + " otherpc\r\n");
@@ -257,7 +272,7 @@ static class Tests
         var pc = new Pc { Name = "This machine", Address = host, User = "rdptest1" };
         pc["screen mode id"] = "1"; pc["app:size"] = "1000x620"; pc["authentication level"] = "0"; pc["redirectprinters"] = "0"; pc["drivestoredirect"] = "C:\\;"; pc["camerastoredirect"] = "1"; pc["app:relativemouse"] = "1"; pc["kdcproxyname"] = ""; pc["app:ignoremouse"] = "1"; pc["redirectlocation"] = "1"; pc["selectedmonitors"] = "0";
         Store.Pcs.Add(pc);
-        Logins.Save(host, "rdptest1", pass); Eq(Logins.For(pc).Password, pass, "credential manager");
+        Logins.Save(pc, pass); Eq(Logins.For(pc).Password, pass, "credential manager");
         var s = new SessionForm(pc);
         s.Start(System.Windows.Forms.Screen.PrimaryScreen);
         bool inside = Wait(60000, () => s.State == "signed in" || s.State.StartsWith("ended"));
@@ -287,8 +302,28 @@ static class Tests
         Ok(Checker.Query(ip, admin).People.Any(p => p.User == "rdptest1" && p.Active), "a shortcut connects without the catalog");
         Process.Start(exe, ""); Wait(5000, () => false); Eq(mine().Length, 1, "a second start goes to the first");
         Process.Start(exe, "-nosuch"); Wait(3000, () => false); Screen("live-unknown"); Eq(mine().Length, 1, "still one");
-        foreach (Process p in mine()) p.Kill();
+        foreach (Process p in mine()) { p.Kill(); p.WaitForExit(5000); }
+
+        // two users on one PC, one connection each, with Windows' own entry for the PC holding the second one
+        const string win = "TERMSRV/" + host; 
+        Action clean = () => { foreach (Process p in mine()) { p.Kill(); p.WaitForExit(5000); } Checker.MakeRoom(new Pc { Address = ip }, Checker.Query(ip, admin).People.Where(p => p.User.StartsWith("rdptest")).ToList(), true); Wait(3000, () => false); };
+        Func<string> who = () => string.Join(",", Checker.Query(ip, admin).People.Where(p => p.Active && p.User.StartsWith("rdptest")).Select(p => p.User).OrderBy(u => u));
+        clean();
+        Pc second = pc.Copy(); second.Id = "second"; second.User = "rdptest2"; second.Name = "Second"; pc.Name = "First"; Store.Pcs.Add(second);
+        File.WriteAllBytes(Path.ChangeExtension(exe, ".json"), Store.Write(Store.Data));
+        Logins.Put(win, "rdptest1", pass); Logins.Put(win, "rdptest2", pass2);
+        foreach (string n in new[] { "first", "second" })
+        {
+            Process.Start(exe, "-" + n + " -force"); Wait(40000, () => who() != ""); Eq(who(), n == "first" ? "rdptest1" : "rdptest2", n + " signs in as its own user"); clean();
+        }
+        // both at once. This Windows has room for two people, and the desktop of the build machine is one of them, so one of the two can't stay, and has to say so
+        Process.Start(exe, "-first -force"); Process.Start(exe, "-second -force"); Wait(20000, () => false); Wait(35000, () => IsWindowVisible(FindWindow(null, Program.Name))); Wait(1000, () => false); Screen("live-both");
+        Ok(new[] { "First - " + Program.Name, "Second - " + Program.Name, Program.Name }.Count(n => IsWindowVisible(FindWindow(null, n))) >= 2 && mine().Length == 1, "both at once: two windows, or one and why the other is gone");
+        Console.WriteLine("both at once: " + Tell(Checker.Query(ip, admin)));
+        clean(); Logins.Delete(pc);
+        Process.Start(exe, "-first -force"); Wait(20000, () => who() != ""); Screen("live-no-password"); Eq(who(), "", "without its own password it asks, and doesn't sign in as the other user");
+        foreach (Process p in mine()) { p.Kill(); p.WaitForExit(5000); }
+        Logins.Delete(second); Ok(Logins.Get(win) == null && Logins.Find(pc) == null && Logins.Find(second) == null, "passwords removed");
         Eq(Run(exe, "--stop-checks"), 0, "undo at the end"); Ok(!Directory.Exists(@"C:\Program Files\" + Program.Name) && Helper.Ask(".", here) == null, "nothing of the helper stays");
-        Logins.Delete(host); Ok(Logins.Read(host) == null, "password removed");
     }
 }

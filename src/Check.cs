@@ -396,9 +396,10 @@ namespace RdpStudio
         }
     }
 
-    public class Login { public string User = "", Password = ""; }
+    public class Login { public string User = "", Password = ""; public long Written; }
 
-    /// <summary>Windows Credential Manager, under the same name Windows' own client uses. Passwords are never in our file.</summary>
+    /// <summary>Windows Credential Manager. Passwords are never in our file. Windows' own client keeps one sign-in per PC (TERMSRV/pc),
+    /// so ours are kept apart, one for each user of a PC. Windows' entry is only read, and only for the user it belongs to.</summary>
     public static class Logins
     {
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -408,42 +409,93 @@ namespace RdpStudio
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredDelete(string target, int type, int flags);
         [DllImport("advapi32.dll")] static extern void CredFree(IntPtr p);
 
-        static string Target(string host) { return "TERMSRV/" + host; }
+        static string Windows(Pc pc) { return "TERMSRV/" + pc.Host; }
+        /// <summary>With the port, because behind one address each port can be another PC.</summary>
+        static string Own(Pc pc) { return (Program.File_ + "/" + pc.Host + (pc.Port == 3389 ? "" : ":" + pc.Port) + "/" + pc.User).ToLowerInvariant(); }
 
-        public static Login Read(string host)
+        public static Login Get(string target)
         {
             IntPtr p;
-            if (host == "" || !CredRead(Target(host), 1, 0, out p)) return null;
+            if (!CredRead(target, 1, 0, out p)) return null;
             try
             {
                 var c = (Cred)Marshal.PtrToStructure(p, typeof(Cred));
-                return new Login { User = c.User ?? "", Password = c.Blob == IntPtr.Zero ? "" : Marshal.PtrToStringUni(c.Blob, c.Size / 2) };
+                var l = new Login { Written = c.Written, User = c.User ?? "", Password = c.Blob == IntPtr.Zero ? "" : Marshal.PtrToStringUni(c.Blob, c.Size / 2) };
+                return l.User == "" || l.Password == "" ? null : l;
             }
             finally { CredFree(p); }
         }
 
-        /// <summary>The saved password only counts for the user it was saved with.</summary>
-        public static Login For(Pc pc)
+        /// <summary>"anna" can be "PC\anna", but "PC\anna" isn't "WORK\anna".</summary>
+        public static bool Match(string a, string b)
         {
-            Login l = Read(pc.Host);
-            if (l == null || l.Password == "" || l.User == "") return null;
-            return pc.User == "" || string.Equals(pc.User, l.User, StringComparison.OrdinalIgnoreCase) ? l : null;
+            int x = a.IndexOf('\\'), y = b.IndexOf('\\');
+            if (a.StartsWith(".\\")) { a = a.Substring(2); x = -1; }
+            if (b.StartsWith(".\\")) { b = b.Substring(2); y = -1; }
+            if (x >= 0 && y < 0) a = a.Substring(x + 1);
+            if (y >= 0 && x < 0) b = b.Substring(y + 1);
+            return a.Equals(b, StringComparison.OrdinalIgnoreCase);
         }
 
-        public static void Save(string host, string user, string password)
+        static IEnumerable<Pc> Others(Pc pc) { return Store.Pcs.Where(p => p.Id != pc.Id && p.Host.Equals(pc.Host, StringComparison.OrdinalIgnoreCase)); }
+
+        /// <summary>Windows' entry for this PC, unless it is another user's. Without a user name here: unless another connection has that user.</summary>
+        static Login Shared(Pc pc, out bool someoneElses)
+        {
+            Login l = pc.Host == "" ? null : Get(Windows(pc));
+            someoneElses = l != null && (pc.User != "" ? !Match(pc.User, l.User) : Others(pc).Any(p => p.User != "" && Match(p.User, l.User)));
+            return someoneElses ? null : l;
+        }
+
+        /// <summary>True when Windows, left to itself, would sign this connection in as someone else.</summary>
+        public static bool Mixed(Pc pc) { bool b; Shared(pc, out b); return b; }
+
+        public static Login Find(Pc pc)
+        {
+            bool b;
+            Login own = pc.User == "" || pc.Host == "" ? null : Get(Own(pc)), shared = Shared(pc, out b);
+            return own == null || (shared != null && shared.Written > own.Written) ? shared : own;       // newer there: typed when Windows asked
+        }
+
+        /// <summary>Like Find, and keeps a copy of what was only in Windows' entry, before another user takes its place there.</summary>
+        public static Login For(Pc pc)
+        {
+            Login l = Find(pc), own = l == null || pc.User == "" ? l : Get(Own(pc));
+            if (l != null && (own == null || own.Password != l.Password)) try { Put(Own(pc), l.User, l.Password); } catch (Win32Exception) { }
+            return l;
+        }
+
+        public static void Save(Pc pc, string password) { Put(Own(pc), pc.User, password); }
+
+        public static void Put(string target, string user, string password)
         {
             byte[] b = Encoding.Unicode.GetBytes(password);
             IntPtr m = Marshal.AllocHGlobal(Math.Max(1, b.Length));
             try
             {
                 Marshal.Copy(b, 0, m, b.Length);
-                var c = new Cred { Type = 1, Target = Target(host), User = user, Blob = m, Size = b.Length, Persist = 2 };
+                var c = new Cred { Type = 1, Target = target, User = user, Blob = m, Size = b.Length, Persist = 2 };
                 if (!CredWrite(ref c, 0)) throw new Win32Exception();
             }
             finally { for (int i = 0; i < b.Length; i++) Marshal.WriteByte(m, i, 0); Marshal.FreeHGlobal(m); Array.Clear(b, 0, b.Length); }
         }
 
-        public static void Delete(string host) { if (host != "") CredDelete(Target(host), 1, 0); }
+        public static void Remove(string target) { CredDelete(target, 1, 0); }
+
+        /// <summary>Forgets this user's password for this PC, and no other user's.</summary>
+        public static void Delete(Pc pc)
+        {
+            bool b;
+            if (Shared(pc, out b) != null) Remove(Windows(pc));
+            if (pc.User != "") Remove(Own(pc));
+        }
+
+        /// <summary>For a connection that is gone, or has another user or address now: forgets its password, unless another connection needs it.</summary>
+        public static void Drop(Pc pc, bool gone)
+        {
+            if (gone && !Others(pc).Any(p => pc.User == "" ? p.User == "" : p.User != "" && Match(p.User, pc.User))) Delete(pc);
+            else if (pc.User != "" && Others(pc).All(p => Own(p) != Own(pc))) Remove(Own(pc));
+        }
     }
 
     /// <summary>Run on the PC that should answer: lets administrators on the local network ask who is signed in. Undo puts back what was there.</summary>

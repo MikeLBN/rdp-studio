@@ -38,7 +38,7 @@ Disconnecting someone keeps their programs open for when they come back. Signing
 
 ## Good to know
 
-- Portable: settings are in `RDPStudio.json` next to the program. Passwords are the exception: they are in Windows Credential Manager, where Windows' own client keeps them too.
+- Portable: settings are in `RDPStudio.json` next to the program. Passwords are the exception: they are in Windows Credential Manager, one for each user of a PC.
 - Windows itself remembers a few things about Remote Desktop connections in your user profile, such as user names and cached pictures. *Shared PC mode* turns that off.
 - `.rdp` files from elsewhere can't turn on sharing of drives, cameras or the microphone by themselves. RDP Studio tells you what they asked for.
 - `RDPStudio.exe -mediapc` connects to *Media PC* right away, and `-mediapc -force` without asking.

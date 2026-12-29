@@ -193,7 +193,7 @@ namespace RdpStudio
             more.HorizontalAlignment = HorizontalAlignment.Right; more.VerticalAlignment = VerticalAlignment.Top; more.ToolTip = "More";
             System.Windows.Automation.AutomationProperties.SetName(more, "More for " + pc.Title);
 
-            var name = UI.Text(pc.Title, 14, "Text", true);
+            var name = UI.Text(Store.Label(pc), 14, "Text", true);
             name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis;
             var line = new DockPanel { Margin = new Thickness(0, 3, 0, 0) };
             var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 1, 7, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -212,7 +212,7 @@ namespace RdpStudio
             if (!ok) { icon.Opacity = 0.4; text.Opacity = 0.5; }
 
             var b = new Button { Style = UI.Res<Style>("Tile"), Content = g, Tag = pc.Id };
-            System.Windows.Automation.AutomationProperties.SetName(b, pc.Title + ", " + status);
+            System.Windows.Automation.AutomationProperties.SetName(b, Store.Label(pc) + ", " + status);
             string tip = pc.Address + (pc.User == "" ? "" : "\n" + pc.User) + (ok && pc.Last != null && !pc.Last.Known ? "\n" + pc.Last.Problem : ok ? "\n" + status : "\n" + why);
             b.ToolTip = tip;
             b.Click += (s, e) =>
@@ -291,9 +291,9 @@ namespace RdpStudio
 
         void Edit(Pc pc)
         {
-            string host = pc.Host;
+            string host = pc.Host, user = pc.User;
             if (new EditorWindow(this, pc, false).ShowDialog() != true) return;
-            if (pc.Host != host) pc.Last = null;
+            if (pc.Host != host || pc.User != user) pc.Last = null;
             Changed(); Look(pc);
         }
 
@@ -308,9 +308,9 @@ namespace RdpStudio
 
         void Delete(Pc pc)
         {
-            if (!Dialogs.Ask(this, "Delete " + pc.Title + "?", "Its options and its password in Windows Credential Manager go too.", "Delete", true)) return;
+            if (!Dialogs.Ask(this, "Delete " + pc.Title + "?", "Its options and its saved password go too.", "Delete", true)) return;
             Store.Pcs.Remove(pc);
-            if (Store.Pcs.All(p => !p.Host.Equals(pc.Host, StringComparison.OrdinalIgnoreCase))) Logins.Delete(pc.Host);
+            Logins.Drop(pc, true);
             Changed();
         }
 
@@ -333,7 +333,7 @@ namespace RdpStudio
                     Pc pc = RdpFile.Read(File.ReadAllText(f), out a);
                     if (pc.Address == "") { bad.Add(System.IO.Path.GetFileName(f) + " has no PC in it."); continue; }
                     pc.Name = System.IO.Path.GetFileNameWithoutExtension(f); pc.Category = category;
-                    if (Store.Pcs.Any(p => p.Name == pc.Name && p.Address == pc.Address && p.Category == category)) { had++; continue; }
+                    if (Store.Pcs.Any(p => p.Name == pc.Name && p.Address == pc.Address && p.User == pc.User && p.Category == category)) { had++; continue; }
                     Store.Pcs.Add(pc); added++;
                     asks.AddRange(a.Except(asks));
                 }
@@ -401,7 +401,9 @@ namespace RdpStudio
         void OpenStock(Pc pc)
         {
             string f = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Program.File_ + "-" + pc.Id + ".rdp");
-            File.WriteAllText(f, RdpFile.Write(pc), System.Text.Encoding.Unicode);
+            Pc copy = pc.Copy();
+            if (Logins.Mixed(pc)) copy["prompt for credentials"] = "1";         // Windows would sign in with the other user's password
+            File.WriteAllText(f, RdpFile.Write(copy), System.Text.Encoding.Unicode);
             Process p = Process.Start(new ProcessStartInfo("mstsc.exe", "\"" + f + "\"") { UseShellExecute = false });
             p.EnableRaisingEvents = true;
             p.Exited += (s, e) => { try { File.Delete(f); } catch (Exception) { } p.Dispose(); };
@@ -450,6 +452,7 @@ namespace RdpStudio
         void ConnectTo(string text)
         {
             List<Pc> fits = Command.Find(Store.Pcs, text);
+            if (fits.Count > 1) { Toast(fits.Count + " connections fit. Click the one you want."); return; }
             Pc pc = fits.Count > 0 ? fits[0] : Store.Pcs.Count(p => Matches(p, text)) == 1 ? Store.Pcs.First(p => Matches(p, text)) : null;
             if (pc == null)
             {

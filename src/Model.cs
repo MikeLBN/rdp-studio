@@ -103,6 +103,8 @@ namespace RdpStudio
         public static List<Pc> Pcs { get { return Data.Pcs; } }
         public static List<Category> Categories { get { return Data.Categories; } }
         public static Category CategoryOf(Pc pc) { return Categories.FirstOrDefault(c => c.Id == pc.Category); }
+        /// <summary>The name on the tile, with the user when another connection has the same name.</summary>
+        public static string Label(Pc pc) { return pc.User != "" && Pcs.Any(p => p.Id != pc.Id && p.Title == pc.Title) ? pc.Title + " (" + pc.User + ")" : pc.Title; }
         public static string Problem;
         public static string FilePath { get { return Path.Combine(Path.GetDirectoryName(Updater.ExePath), Program.File_ + ".json"); } }
 
