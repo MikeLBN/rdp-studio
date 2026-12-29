@@ -423,7 +423,7 @@ namespace RdpStudio
             LocalAccounts = !Domain();
             var body = new StackPanel { Margin = new Thickness(24, 14, 24, 20) };
             body.Children.Add(UI.Text(on ? "This PC tells others who is signed in" : "Let other PCs ask who is signed in here", 20, "Text", true));
-            TextBlock t = UI.Text(on ? "Turning it off removes the firewall rule and puts the old settings back."
+            TextBlock t = UI.Text(on ? "Turning it off removes the helper and the firewall rule, and puts the old settings back."
                 : "Windows normally keeps this to itself. Do this on each PC you connect to, not on the one you connect from.");
             t.Margin = new Thickness(0, 10, 0, 14);
             body.Children.Add(t);
@@ -431,6 +431,7 @@ namespace RdpStudio
             {
                 body.Children.Add(Cards.Card(
                     Cards.Row("What changes", "Windows answers questions about sessions from the network (AllowRemoteRPC), and the firewall lets PCs on the local network reach it (TCP 445, private and domain networks). Only administrators of this PC get an answer.", new Border()),
+                    Cards.Row("A small helper", "Windows doesn't keep track of how long someone at the PC itself has been away. A copy of this program in Program Files starts with every sign-in and answers that. It sleeps in between.", new Border()),
                     Cards.Row("For accounts that exist only on this PC", "Needed without a company domain. It gives this PC's own administrator accounts full rights over the network (LocalAccountTokenFilterPolicy), so they need good passwords.", Cards.Switch("Local accounts", LocalAccounts, v => LocalAccounts = v))));
             }
             Button go = UI.Button(on ? "Turn off" : "Allow", "Primary", () => DialogResult = true), cancel = UI.Button("Cancel", null, Close);

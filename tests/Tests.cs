@@ -214,19 +214,20 @@ static class Tests
         Console.WriteLine("port 3389: " + Checker.Port(host, 3389, 3000) + ", 445: " + Checker.Port(host, 445, 3000));
         string ip = System.Net.Dns.GetHostAddresses(Environment.MachineName).First(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToString();
         var admin = new Login { User = ".\\rdptest1", Password = pass }; var plain = new Login { User = "rdptest2", Password = pass };
-        foreach (int rpc in new[] { 0, 1 }) foreach (int uac in new[] { 0, 1 })
+        Console.WriteLine("own address: " + Tell(Checker.Query(ip, admin)));
+        // the machine under another name, so that Windows takes the way over the network
+        File.AppendAllText(Environment.SystemDirectory + "\\drivers\\etc\\hosts", "\r\n" + ip + " otherpc\r\n");
+        Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Lsa", "DisableLoopbackCheck", 1);
+        Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters", "DisableStrictNameChecking", 1);
+        foreach (string h in new[] { "otherpc", host })
         {
-            Registry.SetValue(ts, "AllowRemoteRPC", rpc); Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", uac);
-            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " admin: " + Tell(Checker.Query(ip, admin)));
-            Console.WriteLine("rpc=" + rpc + " uac=" + uac + " standard: " + Tell(Checker.Query(ip, plain)));
+            Diag("net", "use \\\\" + h + "\\IPC$ /user:rdptest1 " + pass); Diag("net", "use \\\\" + h + "\\IPC$ /delete");
+            foreach (int rpc in new[] { 0, 1 }) foreach (int uac in new[] { 0, 1 })
+            {
+                Registry.SetValue(ts, "AllowRemoteRPC", rpc); Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "LocalAccountTokenFilterPolicy", uac);
+                Console.WriteLine("rpc=" + rpc + " uac=" + uac + " " + h + " admin: " + Tell(Checker.Query(h, admin)) + " || standard: " + Tell(Checker.Query(h, plain)) + " || wrong password: " + Tell(Checker.Query(h, new Login { User = "rdptest1", Password = "x" })));
+            }
         }
-        Registry.SetValue(ts, "AllowRemoteRPC", 1);
-        Console.WriteLine("DIAG own address, wrong password: " + Tell(Checker.Query(ip, new Login { User = "rdptest1", Password = "x" })));
-        Console.WriteLine("DIAG console before input: " + Tell(Checker.Query("localhost", null)));
-        for (int i = 0; i < 6; i++) { mouse_event(1, i % 2 == 0 ? 9 : -9, 4, 0, IntPtr.Zero); Thread.Sleep(200); }
-        Console.WriteLine("DIAG console after input: " + Tell(Checker.Query("localhost", null))); Diag("quser", "");
-        Thread.Sleep(9000); Console.WriteLine("DIAG console 9 s later: " + Tell(Checker.Query("localhost", null)));
-        Console.WriteLine("wrong password: " + Tell(Checker.Query(host, new Login { User = "rdptest1", Password = "x" })));
         Console.WriteLine("as myself: " + Tell(Checker.Query(host, null)));
 
         Eq(AllowChecks.Undo(), 0, "undo without a rule");
@@ -234,6 +235,12 @@ static class Tests
         Eq(AllowChecks.Apply(true), 0, "allow checks"); Ok(AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 0) == 1, "allow checks is on");
         Eq(AllowChecks.Apply(true), 0, "allow checks twice"); Eq(AllowChecks.Undo(), 0, "undo"); Ok(!AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 1) == 0, "undo puts the old value back");
         AllowChecks.Apply(true);
+        int here = Process.GetCurrentProcess().SessionId;
+        Ok(Wait(10000, () => Helper.Ask(".", here) != null), "the helper answers");
+        Thread.Sleep(3000); TimeSpan? before = Helper.Ask(ip, here); mouse_event(1, 9, 4, 0, IntPtr.Zero); Thread.Sleep(300); TimeSpan? then = Helper.Ask(ip, here);
+        Console.WriteLine("helper: idle " + before + ", after a mouse move " + then + ", as the other user " + Tell(Checker.Query("otherpc", admin)));
+        Ok(before != null && then != null && before.Value.TotalSeconds >= 3 && then.Value.TotalSeconds < 2, "the helper knows about the mouse");
+        foreach (Process p in Process.GetProcessesByName(Program.File_)) Console.WriteLine("helper process: " + p.MainModule.FileName + ", " + p.PrivateMemorySize64 / 1048576 + " MB, " + p.TotalProcessorTime.TotalMilliseconds + " ms of processor time");
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Theme.Force = true; Theme.Start(app);
@@ -248,20 +255,21 @@ static class Tests
         Console.WriteLine("session: " + s.State + "; turned down: " + (s.Refused.Count == 0 ? "nothing" : string.Join(" / ", s.Refused)));
         Ok(inside && s.State == "signed in", "a real session signs in");
         Wait(20000, () => false); Screen("live-session");
-        CheckResult r = Checker.Run(pc).Result; Console.WriteLine("with the session open: " + Tell(r));
+        CheckResult r = Checker.Query(ip, admin); Console.WriteLine("with the session open: " + Tell(r));
         Person me = r.People.FirstOrDefault(p => p.User == "rdptest1" && p.Active);
         Ok(me != null, "the check sees the session");
         if (me != null)
         {
             Ok(me.Idle != null, "and how long it has been idle");
             s.ClientSize = new System.Drawing.Size(900, 560); Wait(4000, () => false); Screen("live-resized");
-            string wrong = Checker.MakeRoom(pc, new List<Person> { me }, false); Eq(wrong, null, "disconnecting it");
+            var self = new Pc { Address = ip }; string wrong = Checker.MakeRoom(self, new List<Person> { me }, false); Eq(wrong, null, "disconnecting it");
             Ok(Wait(15000, () => s.State.StartsWith("ended")), "the session notices"); Console.WriteLine("session: " + s.State);
-            r = Checker.Run(pc).Result; Console.WriteLine("after: " + Tell(r));
+            r = Checker.Query(ip, admin); Console.WriteLine("after: " + Tell(r));
             Ok(r.People.Any(p => p.User == "rdptest1" && !p.Active), "still signed in, disconnected");
-            Eq(Checker.MakeRoom(pc, r.People.Where(p => p.User == "rdptest1").ToList(), true), null, "signing it out");
-            r = Checker.Run(pc).Result; Console.WriteLine("after signing out: " + Tell(r)); Ok(r.People.All(p => p.User != "rdptest1"), "signed out");
+            Eq(Checker.MakeRoom(self, r.People.Where(p => p.User == "rdptest1").ToList(), true), null, "signing it out");
+            r = Checker.Query(ip, admin); Console.WriteLine("after signing out: " + Tell(r)); Ok(r.People.All(p => p.User != "rdptest1"), "signed out");
         }
+        Eq(AllowChecks.Undo(), 0, "undo at the end"); Ok(!Directory.Exists(@"C:\Program Files\" + Program.Name) && Helper.Ask(".", here) == null, "nothing of the helper stays");
         Logins.Delete(host); Ok(Logins.Read(host) == null, "password removed");
     }
 }

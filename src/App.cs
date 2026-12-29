@@ -41,6 +41,7 @@ namespace RdpStudio
             string first = args.Length > 0 ? args[0] : "";
             if (first == "--update") return Updater.Silent();
             if (first == "--allow-checks") return AllowChecks.Apply(args.Contains("--local-accounts"));
+            if (first == "--helper") return Helper.Serve();
             if (first == "--stop-checks") return AllowChecks.Undo();
             Updater.CleanUp();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };

@@ -3,9 +3,12 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -180,7 +183,7 @@ namespace RdpStudio
                 r.Denied = e.NativeErrorCode == 5 || e.NativeErrorCode == 1326 || e.NativeErrorCode == 1385;
                 r.Problem = e.NativeErrorCode == 1326 ? "It didn't accept the saved user name or password."
                     : r.Denied ? "It doesn't let " + (login == null ? "your Windows account" : login.User) + " ask."
-                    : e.NativeErrorCode == 1722 || e.NativeErrorCode == 1702 ? "It isn't set up to answer other PCs (" + e.NativeErrorCode + ")."
+                    : e.NativeErrorCode == 1722 || e.NativeErrorCode == 1702 ? "It isn't set up to answer other PCs ."
                     : e.Message + " (" + e.NativeErrorCode + ")";
             }
             return r;
@@ -209,6 +212,8 @@ namespace RdpStudio
                         if (p.User == "" && s.State == 0) throw new Win32Exception(5);         // someone is there, but it won't say who
                         if (p.User == "") continue;
                         p.Station = s.Station ?? "";
+                        // Windows only knows the last input of remote sessions; for someone at the PC itself, our helper there says
+                        if (p.Active && p.Idle == null) p.Idle = Helper.Ask(host, p.Id);
                         r.People.Add(p);
                     }
                 }
@@ -292,6 +297,93 @@ namespace RdpStudio
         [DllImport("netapi32.dll")] static extern int NetApiBufferFree(IntPtr p);
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    }
+
+    /// <summary>Runs in the session of whoever signs in to a PC that allows checks, and tells administrators how long nobody touched it.
+    /// It sleeps until it is asked.</summary>
+    public static class Helper
+    {
+        const string Task_ = Program.Name + " helper";
+        static string PipeName(int session) { return Program.File_ + ".idle." + session; }
+        static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Program.Name); } }
+        static string Exe { get { return Path.Combine(Folder, Program.File_ + ".exe"); } }
+
+        [StructLayout(LayoutKind.Sequential)] struct LastInput { public int Size; public uint Time; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
+
+        public static int Serve()
+        {
+            int session = Process.GetCurrentProcess().SessionId;
+            bool first;
+            using (new Mutex(true, "Local\\" + PipeName(session), out first))
+            {
+                if (!first) return 0;
+                var who = new PipeSecurity();
+                who.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
+                who.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                who.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinRemoteDesktopUsersSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                while (true)
+                {
+                    try
+                    {
+                        using (var pipe = new NamedPipeServerStream(PipeName(session), PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.None, 0, 64, who))
+                        {
+                            pipe.WaitForConnection();
+                            var i = new LastInput { Size = 8 };
+                            GetLastInputInfo(ref i);
+                            byte[] b = Encoding.ASCII.GetBytes(unchecked((uint)Environment.TickCount - i.Time) + "\n");
+                            pipe.Write(b, 0, b.Length);
+                            pipe.WaitForPipeDrain();
+                        }
+                    }
+                    catch (IOException) { Thread.Sleep(200); }          // the one asking went away
+                }
+            }
+        }
+
+        /// <summary>Null when there is no helper, or it doesn't answer.</summary>
+        public static TimeSpan? Ask(string host, int session)
+        {
+            try
+            {
+                using (var pipe = new NamedPipeClientStream(host, PipeName(session), PipeDirection.In, PipeOptions.None, TokenImpersonationLevel.Identification))
+                {
+                    pipe.Connect(1500);
+                    using (var r = new StreamReader(pipe)) { uint ms; return uint.TryParse(r.ReadLine(), out ms) ? TimeSpan.FromMilliseconds(ms) : (TimeSpan?)null; }
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        static dynamic Tasks()
+        {
+            dynamic s = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+            s.Connect();
+            return s.GetFolder("\\");
+        }
+
+        /// <summary>A copy in Program Files, because it runs for everyone who signs in and so nobody else may be able to change it.</summary>
+        public static void Install()
+        {
+            Remove();
+            Directory.CreateDirectory(Folder);
+            File.Copy(Updater.ExePath, Exe, true);
+            string xml = "<Task version='1.2' xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'><RegistrationInfo><Description>Tells " + Program.Name + " on your other PCs how long this one hasn't been used.</Description></RegistrationInfo>"
+                + "<Triggers><LogonTrigger /></Triggers><Principals><Principal id='u'><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"
+                + "<Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd></IdleSettings></Settings>"
+                + "<Actions Context='u'><Exec><Command>\"" + System.Security.SecurityElement.Escape(Exe) + "\"</Command><Arguments>--helper</Arguments></Exec></Actions></Task>";
+            dynamic task = Tasks().RegisterTask(Task_, xml, 6, null, null, 4, null);
+            try { task.RunEx(null, 4, Process.GetCurrentProcess().SessionId, null); } catch (Exception) { }       // else from the next sign-in
+        }
+
+        public static void Remove()
+        {
+            try { Tasks().DeleteTask(Task_, 0); } catch (Exception) { }
+            foreach (Process p in Process.GetProcessesByName(Program.File_))
+                using (p) try { if (p.MainModule.FileName.Equals(Exe, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(3000); } } catch (Exception) { }
+            if (File.Exists(Exe)) File.Delete(Exe);
+            if (Directory.Exists(Folder) && Directory.GetFileSystemEntries(Folder).Length == 0) Directory.Delete(Folder);
+        }
     }
 
     public class Login { public string User = "", Password = ""; }
@@ -384,6 +476,7 @@ namespace RdpStudio
                 fw.Rules.Add(r);
                 Put(Ts, Rpc, "1");
                 if (localAccounts) Put(Sys, Uac, "1");
+                Helper.Install();
                 return 0;
             }
             catch (Exception) { return 1; }
@@ -401,6 +494,7 @@ namespace RdpStudio
                     if (p.Length == 2 && p[0] == Rpc) Put(Ts, Rpc, p[1]);
                     if (p.Length == 2 && p[0] == Uac) Put(Sys, Uac, p[1]);
                 }
+                Helper.Remove();
                 Firewall().Rules.Remove(Rule);
                 return 0;
             }
