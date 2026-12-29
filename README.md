@@ -18,13 +18,14 @@ One small `.exe`, built on WPF and the .NET Framework that ship with Windows. No
 
 ## Who is signed in
 
-The question goes to Windows on the other PC, the same way `query user` asks. Windows 10 and 11 don't answer it out of the box. To turn it on, open RDP Studio once **on the PC you connect to** and choose **This PC**. That does three things, and *Turn off* undoes them:
+The question goes to Windows on the other PC, the same way `query user` asks. Windows 10 and 11 don't answer it out of the box. To turn it on, open RDP Studio once **on the PC you connect to** and choose **This PC**. *Turn off* in the same place undoes all of it:
 
 | Change | Why |
 |---|---|
-| Firewall rule for TCP 445, local network only, private and domain networks | The question arrives there |
+| Firewall rules for TCP 445: from the local network (private and domain networks), and from Tailscale | The question arrives there |
 | `AllowRemoteRPC` = 1 | Windows answers it |
 | `LocalAccountTokenFilterPolicy` = 1 (optional) | Administrator accounts that exist only on that PC count as administrators over the network. Not needed in a domain |
+| A small helper that starts with every sign-in, copied to Program Files | Windows doesn't record how long someone sitting at the PC has been away, only for remote sessions. The helper answers that when asked and sleeps in between |
 
 You need to be an administrator of the other PC, either with your Windows account or with the user name and password saved for that connection.
 
