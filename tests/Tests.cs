@@ -226,6 +226,19 @@ static class Tests
         Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Lsa", "DisableLoopbackCheck", 1);
         Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters", "DisableStrictNameChecking", 1);
 
+        // who the machine saw at its door: a network sign-in as the saved user, not as the one running the program
+        foreach (Login l in new[] { admin, new Login { User = "rdptest1", Password = "x" } })
+        {
+            DateTime from = DateTime.Now.AddSeconds(-1); string said = Tell(Checker.Query("otherpc", l)); Thread.Sleep(1500);
+            var log = new EventLog("Security"); var seen = new List<string>();
+            for (int i = log.Entries.Count - 1; i >= 0 && log.Entries[i].TimeGenerated >= from; i--)
+            {
+                EventLogEntry x = log.Entries[i]; long id = x.InstanceId;
+                if (id == 4624 && x.ReplacementStrings[8] == "3") seen.Add("in:" + x.ReplacementStrings[5] + "/" + x.ReplacementStrings[10] + "/" + x.ReplacementStrings[14]);
+                if (id == 4625) seen.Add("refused:" + x.ReplacementStrings[5]);
+            }
+            Console.WriteLine("DIAG password " + (l == admin ? "right" : "wrong") + ": " + said + " || log: " + string.Join(", ", seen));
+        }
         string exe = Path.GetFullPath(@"build\" + Program.File_ + ".exe"); Eq(Run(exe, "--stop-checks"), 0, "undo without a rule");
         Registry.SetValue(ts, "AllowRemoteRPC", 0);
         Eq(Run(exe, "--allow-checks --local-accounts"), 0, "allow checks"); Ok(AllowChecks.IsOn && (int)Registry.GetValue(ts, "AllowRemoteRPC", 0) == 1, "allow checks is on");
