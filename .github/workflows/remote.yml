@@ -25,7 +25,7 @@ jobs:
           net localgroup Administrators rdptest1 /add | Out-Null
           $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; $sys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
           "EnableLUA $((Get-ItemProperty $sys).EnableLUA), AllowRemoteRPC $((Get-ItemProperty $ts).AllowRemoteRPC), token filter $((Get-ItemProperty $sys).LocalAccountTokenFilterPolicy)"
-          docker run -d --name asker -v "${PWD}\build:C:\t" $img ping -t 127.0.0.1 | Out-Null
+          docker run -d --isolation=hyperv --name asker -v "${PWD}\build:C:\t" $img ping -t 127.0.0.1 | Out-Null
           $h = docker inspect asker --format '{{.NetworkSettings.Networks.nat.Gateway}}'
           if (-not $h) { exit 1 }
           "asking $h"
