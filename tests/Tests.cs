@@ -236,7 +236,7 @@ static class Tests
         Thread.Sleep(3000); TimeSpan? before = Helper.Ask(ip, here); mouse_event(1, 9, 4, 0, IntPtr.Zero); Thread.Sleep(300); TimeSpan? then = Helper.Ask(ip, here);
         Console.WriteLine("helper: idle " + before + ", after a mouse move " + then + ", as the other user " + Tell(Checker.Query("otherpc", admin)));
         Ok(before != null && then != null && before.Value.TotalSeconds >= 3 && then.Value.TotalSeconds < 2, "the helper knows about the mouse");
-        foreach (Process p in Process.GetProcessesByName(Program.File_)) Console.WriteLine("helper process: " + p.MainModule.FileName + ", " + p.PrivateMemorySize64 / 1048576 + " MB, " + p.TotalProcessorTime.TotalMilliseconds + " ms of processor time");
+        foreach (Process p in Process.GetProcessesByName(Program.File_)) Console.WriteLine("helper process: " + p.MainModule.FileName + ", " + p.WorkingSet64 / 1048576 + " MB in memory, " + p.PrivateMemorySize64 / 1048576 + " MB reserved, " + p.TotalProcessorTime.TotalMilliseconds + " ms of processor time");
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Theme.Force = true; Theme.Start(app);

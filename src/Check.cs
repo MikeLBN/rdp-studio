@@ -311,6 +311,8 @@ namespace RdpStudio
         [StructLayout(LayoutKind.Sequential)] struct LastInput { public int Size; public uint Time; }
         [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
 
+        [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
+
         public static int Serve()
         {
             int session = Process.GetCurrentProcess().SessionId;
@@ -322,6 +324,7 @@ namespace RdpStudio
                 who.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
                 who.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
                 who.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinRemoteDesktopUsersSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                SetProcessWorkingSetSize(new IntPtr(-1), new IntPtr(-1), new IntPtr(-1));       // hands back the memory it only needed to start
                 while (true)
                 {
                     try

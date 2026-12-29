@@ -17,7 +17,7 @@ jobs:
       - name: Ask from a container
         shell: pwsh
         run: |
-          docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+          Start-Service docker; docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'
           $img = 'mcr.microsoft.com/dotnet/framework/runtime:4.8.1-windowsservercore-ltsc2025'
           docker pull -q $img
           $p = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 9)
