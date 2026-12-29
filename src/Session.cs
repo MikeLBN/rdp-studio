@@ -153,6 +153,9 @@ namespace RdpStudio
             resized.Tick += (s, e) => { resized.Stop(); Follow(); };
             Resize += (s, e) => { if (WindowState != FormWindowState.Minimized) { resized.Stop(); resized.Start(); } };
             Activated += (s, e) => rdp.Focus();
+            var button = new CaptionButton(this, () => !full && !closing, () => Screen_(true));
+            Shown += (s, e) => button.Place();
+            Disposed += (s, e) => button.Dispose();
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(Handle); }

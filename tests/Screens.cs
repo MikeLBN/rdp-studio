@@ -67,6 +67,10 @@ static class Desk
         return told;
     }
 
+    /// <summary>Puts the mouse on the window with this title.</summary>
+    public static bool Over(string title, Action<int> wait) { IntPtr h = FindWindow(null, title); Box b; if (!IsWindowVisible(h) || !GetWindowRect(h, out b)) return false; SetCursorPos((b.L + b.R) / 2, (b.T + b.B) / 2); wait(1200); return true; }
+    public static void Press(Action<int> wait) { mouse_event(2, 0, 0, 0, IntPtr.Zero); wait(80); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+
     /// <summary>Ctrl+Alt+Break.</summary>
     public static void Break(Action<int> wait)
     {

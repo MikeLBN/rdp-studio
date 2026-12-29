@@ -381,6 +381,8 @@ static class Tests
         Screen("live-full"); Eq(Desk.Windows(self_), "Big - " + Program.Name + filled, "full screen is one window"); Console.WriteLine("bar: " + Desk.Bar(0, ms) + ", turned down: " + string.Join(" / ", s.Refused));
         Action<string, bool> now = (what, isFull) => { ms(3000); string l = Desk.Windows(self_); Console.WriteLine(what + ": " + l); Ok(l.StartsWith("Big") && !l.Contains("|") && l.EndsWith(filled) == isFull, what); };
         Ok(Desk.Bar(2, ms).Contains("clicked"), "the bar is there"); now("restore on the bar", false); Screen("live-full-left");
+        Ok(Desk.Over("Full screen", ms), "the button in the title bar"); Screen("live-full-button"); Desk.Press(ms); now("the button goes full screen", true); Ok(!Desk.IsWindowVisible(Desk.FindWindow(null, "Full screen")), "and is gone there");
+        Desk.Bar(2, ms); now("leaving again", false); s.WindowState = System.Windows.Forms.FormWindowState.Maximized; ms(1500); Screen("live-full-maximized"); s.WindowState = System.Windows.Forms.FormWindowState.Normal; ms(1000);
         Desk.Break(ms); now("Ctrl+Alt+Break goes back", true); Desk.Break(ms); now("Ctrl+Alt+Break leaves", false); Desk.Break(ms); now("and back again", true); Screen("live-full-back");
         Desk.Bar(3, ms); ms(2500); Eq(s.WindowState, System.Windows.Forms.FormWindowState.Minimized, "minimize on the bar"); s.Front(); now("back from the taskbar", true); Screen("live-full-again");
         Desk.Bar(1, ms); Wait(12000, () => s.State.StartsWith("ended")); ms(1000); Eq(Desk.Windows(self_), "", "closed on the bar, nothing is left behind"); Screen("live-full-ended");
