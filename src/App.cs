@@ -86,7 +86,7 @@ namespace RdpStudio
         /// <summary>The program stays until the last remote PC is closed, even when the main window is gone.</summary>
         public static void ExitIfDone()
         {
-            if ((Main_ == null || !Main_.IsVisible && !Main_.Busy) && SessionForm.Open.Count == 0 && Application.Current != null) Application.Current.Shutdown();
+            if ((Main_ == null || !Main_.IsVisible && !Main_.Busy) && SessionForm.Open.Count == 0 && EndedWindow.Open.Count == 0 && Application.Current != null) Application.Current.Shutdown();
         }
     }
 

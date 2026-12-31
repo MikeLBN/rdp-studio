@@ -486,10 +486,10 @@ namespace RdpStudio
                 Way w = Way.Of(pc, c.Rule);
                 if (!w.Ok && !Dialogs.Ask(Over, pc.Title + " isn't available now", w.Why + ". On another network, the same address can belong to a different PC.", "Connect anyway", false)) { Program.ExitIfDone(); return; }
             }
-            Connect(pc, c.Force, c.Rule);
+            await Connect(pc, c.Force, c.Rule);
         }
 
-        public async void Connect(Pc pc, bool force = false, List<Route> rule = null)
+        public async Task Connect(Pc pc, bool force = false, List<Route> rule = null)
         {
             SessionForm open;
             if (SessionForm.Open.TryGetValue(pc.Id, out open)) { open.Front(); return; }
@@ -573,14 +573,10 @@ namespace RdpStudio
 
         void StartSession(Pc pc)
         {
+            EndedWindow.Drop(pc.Id);
             var f = new SessionForm(pc);
             f.Start(IsVisible ? System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle) : System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position));
             f.Activate();
-        }
-
-        public void SessionEnded(Pc pc, string why)
-        {
-            if (Dialogs.Ask(Over, pc.Title + " was disconnected", why, "Reconnect", false)) { Pc now = Store.Pcs.FirstOrDefault(p => p.Id == pc.Id); if (now != null) Connect(now); }
         }
 
         public void Toast(string s)

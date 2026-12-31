@@ -476,6 +476,48 @@ namespace RdpStudio
     }
 
     /// <summary>A shortcut that connects to one PC.</summary>
+    /// <summary>Takes the place of a session that ended by itself, with a way back.</summary>
+    public class EndedWindow : Window
+    {
+        public static readonly Dictionary<string, EndedWindow> Open = new Dictionary<string, EndedWindow>();
+        public static void Drop(string id) { EndedWindow w; if (Open.TryGetValue(id, out w)) w.Close(); }
+
+        public readonly Button Again;
+
+        public EndedWindow(Pc pc, bool signedOut, string why, System.Drawing.Rectangle place, WindowState state)
+        {
+            Drop(pc.Id); Open[pc.Id] = this;
+            Title = Store.Label(pc) + " - " + Program.Name; Icon = UI.AppIcon(); MinWidth = 380; MinHeight = 240; Width = 700; Height = 450;
+            Theme.Attach(this);
+            SourceInitialized += (s, e) => { if (place.Width > 0) SetWindowPos(new System.Windows.Interop.WindowInteropHelper(this).Handle, IntPtr.Zero, place.X, place.Y, place.Width, place.Height, 0x14); };
+            WindowState = state;
+            var body = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 460, Margin = new Thickness(24) };
+            TextBlock head = UI.Text((signedOut ? "Signed out of " : "Disconnected from ") + pc.Title, 20, "Text", true), text = UI.Text(why, 14, "Text2");
+            head.TextAlignment = text.TextAlignment = TextAlignment.Center; text.Margin = new Thickness(0, 6, 0, 20);
+            Again = UI.Button("Reconnect", "Primary", () => { });
+            Again.Click += async (s, e) =>
+            {
+                // the same way as its tile
+                Pc now = Store.Pcs.FirstOrDefault(p => p.Id == pc.Id);
+                if (now == null) { text.Text = "This connection was deleted."; Again.IsEnabled = false; return; }
+                Way w = Way.Of(now);
+                if (!w.Ok) { text.Text = w.Why + "."; return; }
+                Again.IsEnabled = false;
+                await Program.Window().Connect(now);
+                Again.IsEnabled = true;             // it didn't work out: the button is still there
+            };
+            Button close = UI.Button("Close", null, Close);
+            Again.IsDefault = true; close.IsCancel = true; Again.MinWidth = close.MinWidth = 120; close.Margin = new Thickness(8, 0, 0, 0);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            row.Children.Add(Again); row.Children.Add(close);
+            body.Children.Add(head); body.Children.Add(text); body.Children.Add(row);
+            Content = body;
+            Closed += (s, e) => { if (Open.ContainsKey(pc.Id) && Open[pc.Id] == this) Open.Remove(pc.Id); Program.ExitIfDone(); };
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, int flags);
+    }
+
     public class ShortcutWindow : Window
     {
         public ShortcutWindow(Window owner, Pc pc)

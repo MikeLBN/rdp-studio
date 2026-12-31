@@ -133,7 +133,7 @@ namespace RdpStudio
         readonly RdpEvents events = new RdpEvents();
         readonly Timer resized = new Timer { Interval = 400 };
         object ocx;
-        bool loggedIn, full, all, maximized, closing, idle;
+        bool loggedIn, full, all, maximized, closing, idle, signedOut, active;
         System.Drawing.Rectangle window;            // where the window goes when it leaves full screen
         string ended;
 
@@ -408,22 +408,45 @@ namespace RdpStudio
             int more = 0;
             try { more = Convert.ToInt32(Get(ocx, "ExtendedDisconnectReason")); } catch (Exception) { }
             State = "ended " + reason + "/" + more;
-            if (idle) ended = "Disconnected because you were away for " + Say.Span(TimeSpan.FromMinutes(Pc.Num("app:idleout"))) + ".";
-            else if (!closing && !loggedIn && (reason == 3 || reason == 2 && more != 0) && Wanted(reason, more)) ended = "The other PC ended it before you were signed in. It may already have as many people as its Windows allows. (" + reason + "/" + more + ")";
-            else if (!closing && !Wanted(reason, more))
-                try { ended = (ocx.GetType().InvokeMember("GetErrorDescription", System.Reflection.BindingFlags.InvokeMethod, null, ocx, new object[] { (uint)reason, (uint)more }) as string ?? "").Trim(); }
-                catch (Exception) { ended = "The connection ended (" + reason + ")."; }
+            if (idle) ended = "You were away for " + Say.Span(TimeSpan.FromMinutes(Pc.Num("app:idleout"))) + ".";
+            else if (!closing)
+            {
+                ended = Why(reason, more, loggedIn, Untouched() > 60);
+                if (ended == "")
+                    try { ended = (ocx.GetType().InvokeMember("GetErrorDescription", System.Reflection.BindingFlags.InvokeMethod, null, ocx, new object[] { (uint)reason, (uint)more }) as string ?? "").Trim(); }
+                    catch (Exception) { }
+                if (ended == "") ended = "The connection ended (" + reason + "/" + more + ").";
+            }
+            signedOut = more == 2 || more == 12;
             Done();
         }
 
-        /// <summary>Ended by the person: closed here, or signed out or disconnected there.</summary>
-        public static bool Wanted(int reason, int more)
+        /// <summary>Why a session ended by itself. Null: the person ended it. Empty: Windows has the words for it.</summary>
+        /// <param name="away">Nobody touched this PC for a while, so nobody signed out by hand: a script or a rule did.</param>
+        public static string Why(int reason, int more, bool loggedIn, bool away)
         {
-            return reason == 1 || (reason == 2 || reason == 3) && (more == 0 || more == 1 || more == 2 || more == 11 || more == 12);
+            if (reason == 1) return null;
+            if (!loggedIn && (reason == 3 || reason == 2 && more != 0) && (more <= 2 || more == 11 || more == 12)) return "The other PC ended it before you were signed in. It may already have as many people as its Windows allows. (" + reason + "/" + more + ")";
+            switch (more)
+            {
+                case 1: return "Something on that PC disconnected you.";
+                case 2: return "Something on that PC signed you out.";
+                case 3: return "That PC's idle limit was reached.";
+                case 4: return "That PC's time limit was reached.";
+                case 5: return "This user connected from somewhere else.";
+                case 11: case 12: return away ? "It happened while you were away." : null;
+            }
+            return reason == 2 ? null : reason == 3 && more == 0 ? "That PC ended the session." : "";
         }
+
+        [StructLayout(LayoutKind.Sequential)] struct LastInput { public int Size, Time; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
+        /// <summary>Seconds since the last key or mouse move on this PC.</summary>
+        static int Untouched() { var i = new LastInput { Size = 8 }; return GetLastInputInfo(ref i) ? unchecked(Environment.TickCount - i.Time) / 1000 : 0; }
 
         void Done()
         {
+            active = ActiveForm == this;
             loggedIn = false; closing = true;
             Close();
         }
@@ -443,11 +466,14 @@ namespace RdpStudio
             if (OpenChanged != null) OpenChanged();
             string why = ended;
             if (!string.IsNullOrEmpty(why))
+            {
+                System.Drawing.Rectangle place = full ? window : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                var state = WindowState == FormWindowState.Minimized ? System.Windows.WindowState.Minimized : WindowState == FormWindowState.Maximized ? System.Windows.WindowState.Maximized : System.Windows.WindowState.Normal;
                 System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    Program.Window().SessionEnded(Pc, why);
-                    Program.ExitIfDone();
+                    new EndedWindow(Pc, signedOut, why, place, state) { ShowActivated = active || state == System.Windows.WindowState.Maximized }.Show();
                 }));
+            }
             else Program.ExitIfDone();
         }
 

@@ -93,7 +93,9 @@ static class Tests
         Ok(text.Contains("full address:s:pc:3390\r\n") && text.Contains("desktopwidth:i:1600") && !text.Contains("app:"), "rdp text");
         Eq(g.Address, "pc:3390", "rdp address"); Eq(g["redirectclipboard"], "0", "rdp value"); Eq(g["alternate shell"], "C:\\a b.exe", "rdp text value"); Eq(g["app:size"], "1600x900", "rdp size");
         Eq(g["drivestoredirect"], "", "drives from a file stay off"); Eq(string.Join(",", asks), "Drives", "and are named");
-        Ok(SessionForm.Wanted(1, 0) && SessionForm.Wanted(2, 11) && !SessionForm.Wanted(3, 5) && !SessionForm.Wanted(516, 0), "wanted endings");
+        foreach (int[] e in new[] { new[] { 1, 0 }, new[] { 2, 0 }, new[] { 2, 11 }, new[] { 2, 12 } }) Eq(SessionForm.Why(e[0], e[1], true, false), null, "ended by hand");
+        foreach (int[] e in new[] { new[] { 3, 0 }, new[] { 3, 1 }, new[] { 3, 2 }, new[] { 3, 3 }, new[] { 3, 4 }, new[] { 3, 5 } }) Ok(SessionForm.Why(e[0], e[1], true, false).Length > 5, "ended by itself " + e[1]);
+        Ok(SessionForm.Why(2, 12, true, true) != null && SessionForm.Why(516, 0, true, false) == "" && SessionForm.Why(2, 12, false, false).Contains("before you were signed in"), "signed out while away, a dropped connection, never signed in");
         Eq(SessionForm.Looks(new Pc()), 0x180, "default looks");
         Ok(Options.All.All(o => o.Clean(o.Def) == o.Def), "defaults are valid"); Eq(Options.All.Select(o => o.Key).Distinct().Count(), Options.All.Count, "keys are unique");
         Console.WriteLine("options: " + Options.All.Count + ", hidden in Windows: " + Options.All.Count(o => o.Hidden && o.Page != Options.Check) + ", rules: " + Options.All.Count(o => o.Page == Options.Check));
@@ -359,6 +361,13 @@ static class Tests
             Ok(r.People.Any(p => p.User == "rdptest1" && !p.Active), "still signed in, disconnected");
             Eq(Checker.MakeRoom(self, r.People.Where(p => p.User == "rdptest1").ToList(), true), null, "signing it out");
             r = Checker.Query(ip, admin); Console.WriteLine("after signing out: " + Tell(r)); Ok(r.People.All(p => p.User != "rdptest1"), "signed out");
+            // it ended by itself: Reconnect brings it back, now in full screen, and a sign-out there ends up in a window again
+            Ok(EndedWindow.Open.Count == 1, "a way back"); Screen("live-ended");
+            pc["screen mode id"] = "2"; Button again = EndedWindow.Open.Values.First().Again; again.Dispatcher.BeginInvoke(new Action(() => again.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent))));
+            Ok(Wait(60000, () => SessionForm.Open.ContainsKey(pc.Id) && SessionForm.Open[pc.Id].State == "signed in"), "Reconnect connects"); Eq(EndedWindow.Open.Count, 0, "and its window is gone"); Wait(6000, () => false);
+            s = SessionForm.Open[pc.Id]; Eq(Checker.MakeRoom(self, Checker.Query(ip, admin).People.Where(p => p.User == "rdptest1").ToList(), true), null, "signing it out again");
+            Ok(Wait(20000, () => EndedWindow.Open.Count == 1), "a way back from full screen"); Console.WriteLine("full screen session: " + s.State); Wait(1500, () => false); Screen("live-ended-full");
+            pc["screen mode id"] = "1"; EndedWindow.Drop(pc.Id);
         }
         // the program itself, started the way a shortcut does
         string lnk = Path.GetFullPath(@"build\This machine.lnk"); Shortcut.Create(lnk, "-thismachine -force", "test"); Ok(new FileInfo(lnk).Length > 300, "a shortcut file");
