@@ -79,11 +79,18 @@ namespace RdpStudio
 
         [DataMember(Order = 4)] public List<Route> Routes = new List<Route>();       // for Rule: which address its PCs are reached by
 
+        [DataMember(Order = 5)] public string Icon = "";            // one of Icons, or "" for the one that fits When
+
+        public static readonly string[] Icons = { "Folder", "Home", "Briefcase", "Building", "Shop", "Server", "Pc", "Laptop", "TV", "Games", "People", "Globe", "Connect", "Cloud", "Wrench", "Star" };
+        public static string IconFor(string icon, string when) { return Icons.Contains(icon) ? icon : when == Network ? "Globe" : when == Always ? "Folder" : "Connect"; }
+        /// <summary>The name of its icon in theme.xaml.</summary>
+        public string IconKey { get { return "i" + IconFor(Icon, When); } }
+
         [OnDeserialized]
         void Fix(StreamingContext c)
         {
             if (string.IsNullOrEmpty(Id)) Id = Guid.NewGuid().ToString("N").Substring(0, 8);
-            Name = Name ?? ""; When = When ?? Always; What = What ?? ""; Routes = Routes ?? new List<Route>();
+            Icon = Icon ?? ""; Name = Name ?? ""; When = When ?? Always; What = What ?? ""; Routes = Routes ?? new List<Route>();
         }
 
         public string[] Names { get { return Route.Split(What); } }

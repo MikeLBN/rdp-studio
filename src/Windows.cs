@@ -368,7 +368,7 @@ namespace RdpStudio
         public CategoryWindow(Window owner, Category c)
         {
             Result = c ?? new Category();
-            string when = Result.When, what = Result.What;
+            string when = Result.When, what = Result.What, icon = Result.Icon;
             List<Route> routes = Result.Routes.Count > 0 ? Route.Copy(Result.Routes) : Route.Default();
             Owner = owner;
             Title = c == null ? "New category" : "Edit category";
@@ -379,10 +379,22 @@ namespace RdpStudio
             TextBlock head = UI.Text(Title, 20, "Text", true), now = UI.Text("", 12, "Text2"), error = UI.Text("", 12, "Bad");
             head.Margin = new Thickness(0, 0, 0, 12); now.Margin = new Thickness(0, 10, 0, 0);
             var name = new TextBox { Text = Result.Name, Tag = "LAN, Work, Tailscale…", MinWidth = 260 };
+            var icons = new ListBox { Width = 326, ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(WrapPanel))) };
+            ScrollViewer.SetVerticalScrollBarVisibility(icons, ScrollBarVisibility.Disabled);
+            foreach (string i in Category.Icons)
+            {
+                string label = i == "Pc" ? "PC" : i == "Connect" ? "Plug" : i;
+                var item = new ListBoxItem { Tag = i, ToolTip = label, Padding = new Thickness(10), Margin = new Thickness(2), Content = new System.Windows.Shapes.Path { Style = UI.Res<Style>("Icon"), Data = UI.Res<Geometry>("i" + i) } };
+                System.Windows.Automation.AutomationProperties.SetName(item, label);
+                icons.Items.Add(item);
+            }
+            bool auto = false;          // the icon follows Available when until one is picked
+            icons.SelectionChanged += (s, e) => { if (!auto && icons.SelectedItem != null) icon = (string)((ListBoxItem)icons.SelectedItem).Tag; };
             var slot = new Border();
             Action show = null;
             show = () =>
             {
+                auto = true; icons.SelectedIndex = Array.IndexOf(Category.Icons, Category.IconFor(icon, when)); auto = false;
                 bool network = when == Category.Network, adapter = when == Category.Adapter, rule = when == Category.Rule;
                 slot.Visibility = network || adapter || rule ? Visibility.Visible : Visibility.Collapsed;
                 Action state = () =>
@@ -406,7 +418,7 @@ namespace RdpStudio
             ComboBox kind = Choice.Box(when, v => { if (v != when) what = ""; when = v; show(); }, Category.Always, "Always", Category.Network, "Connected to a network", Category.Tailscale, "Connected to Tailscale", Category.Adapter, "Connected to another VPN or adapter", Category.Rule, "A rule picks the address");
             kind.MinWidth = 260;
             var rows = new StackPanel();
-            rows.Children.Add(Cards.Row("Name", "", name)); rows.Children.Add(Cards.Row("Available when", "Otherwise its connections are grayed out.", kind)); rows.Children.Add(slot);
+            rows.Children.Add(Cards.Row("Name", "", name)); rows.Children.Add(Cards.Row("Icon", "", icons)); rows.Children.Add(Cards.Row("Available when", "Otherwise its connections are grayed out.", kind)); rows.Children.Add(slot);
             body.Children.Add(head); body.Children.Add(Cards.Card(rows)); body.Children.Add(now);
             Button save = UI.Button("Save", "Primary", () =>
             {
@@ -415,7 +427,7 @@ namespace RdpStudio
                 if (Store.Categories.Any(x => x != c && x.Name.Equals(n, StringComparison.CurrentCultureIgnoreCase))) { error.Text = "There is already a category called " + n + "."; return; }
                 if ((when == Category.Network || when == Category.Adapter) && what.Trim(' ', ',') == "") { error.Text = "Pick or type the " + (when == Category.Network ? "network" : "adapter") + "."; return; }
                 if (when == Category.Rule && !RuleBox.Clean(routes)) { error.Text = "Pick an address for the rule."; return; }
-                Result.Name = n; Result.When = when; Result.What = what.Trim(); Result.Routes = when == Category.Rule ? routes : new List<Route>();
+                Result.Name = n; Result.When = when; Result.What = what.Trim(); Result.Icon = icon; Result.Routes = when == Category.Rule ? routes : new List<Route>();
                 DialogResult = true;
             }), cancel = UI.Button("Cancel", null, Close);
             save.IsDefault = true; cancel.IsCancel = true;

@@ -81,9 +81,10 @@ static class Tests
         var one = new Pc { Address = "x" }; Eq(one["app:idle"], "30", "from the defaults");
         one["app:idle"] = "45"; Eq(one["app:idle"], "45", "own value"); one["app:idle"] = "30"; Ok(!one.Set.ContainsKey("app:idle"), "same as the default isn't stored");
         one["app:idle"] = "abc"; Eq(one["app:idle"], "30", "nonsense is ignored"); one["audiomode"] = "2";
-        Store.Categories.Add(new Category { Name = "LAN", When = Category.Network, What = "Home" }); one.Category = Store.Categories[0].Id; Store.Pcs.Add(one);
+        Store.Categories.Add(new Category { Name = "LAN", When = Category.Network, What = "Home", Icon = "Home" }); one.Category = Store.Categories[0].Id; Store.Pcs.Add(one);
         Data d = Store.Parse(Store.Write(Store.Data));
-        Eq(d.Pcs[0]["audiomode"], "2", "saved and read"); Eq(d.Defaults.Set["app:idle"], "30", "saved defaults"); Eq(d.Pcs[0].Category, d.Categories[0].Id, "saved category");
+        Eq(d.Pcs[0]["audiomode"], "2", "saved and read"); Eq(d.Defaults.Set["app:idle"], "30", "saved defaults"); Eq(d.Pcs[0].Category, d.Categories[0].Id, "saved category"); Eq(d.Categories[0].IconKey, "iHome", "saved icon"); Eq(Category.Icons.Length + "", "16", "icons to pick from");
+        Eq(Store.Parse(Encoding.UTF8.GetBytes("{\"Categories\":[{\"Name\":\"a\",\"When\":\"network\"}]}")).Categories[0].IconKey, "iGlobe", "a category from before icons");
         Data old = Store.Parse(Encoding.UTF8.GetBytes("{\"Pcs\":[{\"Address\":\"a\"}]}")); Ok(old.Pcs[0].Id != "" && old.Pcs[0].Name == "" && old.Categories.Count == 0 && old.Defaults.IsDefaults, "a file with parts missing");
         Store.Data = new Data();
 
@@ -206,7 +207,7 @@ static class Tests
     static void Demo()
     {
         Store.Data = new Data();
-        var lan = new Category { Name = "LAN", When = Category.Network, What = "Home" };
+        var lan = new Category { Name = "LAN", When = Category.Network, What = "Home", Icon = "Home" };
         var tail = new Category { Name = "Tailscale", When = Category.Tailscale };
         Store.Categories.Add(lan); Store.Categories.Add(tail);
         Action<string, string, Category, CheckResult> add = (n, a, c, r) => Store.Pcs.Add(new Pc { Name = n, Address = a, Category = c == null ? "" : c.Id, Last = r });
@@ -231,6 +232,8 @@ static class Tests
             Demo();
             var w = new MainWindow(true) { Width = 1040, Height = 700 };
             w.Show(); Shot(w, "catalog" + x);
+            Button side = (Button)((Grid)w.Content).FindName("bSide"); Action press = () => side.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            press(); Ok(Store.Data.Collapsed && Store.Parse(File.ReadAllBytes(Store.FilePath)).Collapsed, "a collapsed sidebar is remembered"); Shot(w, "sidebar" + x); press(); Ok(!Store.Data.Collapsed, "and expands again"); File.Delete(Store.FilePath);
             ContextMenu m = w.Menu(Store.Pcs[0], true); m.PlacementTarget = w; m.IsOpen = true; Part(m, "menu" + x); m.IsOpen = false;
             foreach (string page in dark ? new[] { "Connection details", Options.Check, Options.Display } : Options.Pages)
             {

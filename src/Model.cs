@@ -106,6 +106,7 @@ namespace RdpStudio
         [DataMember(Order = 2)] public List<Category> Categories = new List<Category>();
         [DataMember(Order = 3)] public double Width;
         [DataMember(Order = 4)] public double Height;
+        [DataMember(Order = 5)] public bool Collapsed;              // the sidebar shows only icons
     }
 
     public static class Store
