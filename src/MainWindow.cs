@@ -23,6 +23,7 @@ namespace RdpStudio
         public string Tip { get; set; }
         public string Count { get; set; }
         public bool Available { get; set; }
+        public bool Small { get { return Store.Data.Collapsed; } }
         public Geometry Icon { get; set; }
     }
 
@@ -62,6 +63,7 @@ namespace RdpStudio
                 var at = ItemsControl.ContainerFromElement(nav, (DependencyObject)e.OriginalSource) as ListBoxItem;
                 if (at != null) { CategoryMenu(Store.Categories.First(c => c.Id == ((NavItem)at.DataContext).Id)); e.Handled = true; }
             };
+            F<Button>("bSide").Click += (s, e) => { Store.Data.Collapsed = !Store.Data.Collapsed; Save(); Side(); Draw(); };
             F<Button>("bNewCategory").Click += (s, e) => EditCategory(null);
             F<Button>("bNew").Click += (s, e) => New();
             F<Button>("bEmpty").Click += (s, e) => New();
@@ -83,6 +85,7 @@ namespace RdpStudio
             };
             AllowDrop = true;
             PreviewDragEnter += (s, e) => Over_(e, false); PreviewDragOver += (s, e) => Over_(e, false); PreviewDrop += (s, e) => Over_(e, true); PreviewDragLeave += (s, e) => Mark(null);
+            Side();
             Draw();
             if (demo) return;
 
@@ -98,6 +101,22 @@ namespace RdpStudio
 
         void Choose(string id) { chosen = id; Draw(); }
 
+        /// <summary>The sidebar as wide as Collapsed says. Small: only icons, with their names as tooltips.</summary>
+        void Side()
+        {
+            bool small = Store.Data.Collapsed;
+            F<ColumnDefinition>("side").Width = new GridLength(small ? 56 : 220);
+            foreach (string t in new[] { "catText", "updateText", "allowText", "defaultsText" }) F<TextBlock>(t).Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+            F<DockPanel>("catHead").Margin = small ? new Thickness(4, 4, 4, 0) : new Thickness(16, 10, 8, 2);
+            Button plus = F<Button>("bNewCategory");
+            plus.Height = small ? 36 : 28; plus.Padding = new Thickness(small ? 11 : 6, 0, small ? 11 : 6, 0);
+            ScrollViewer.SetVerticalScrollBarVisibility(nav, small ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto);
+            F<Button>("bSide").ToolTip = small ? "Expand the sidebar" : "Collapse the sidebar";
+            F<Button>("bDefaults").ToolTip = (small ? "Defaults: options" : "Options") + " for every PC that doesn't have its own";
+            F<Button>("bAllow").ToolTip = (small ? "This PC: let" : "Let") + " your other PCs ask this one who is signed in";
+            F<Button>("bUpdate").ToolTip = update != null ? "You have v" + Program.Version + (small ? ", v" + update.Version + " is out" : "") : "Check for updates" + (small ? " (v" + Program.Version + ")" : "");
+        }
+
         static bool Available(Category c, out string why) { why = ""; return c == null || c.Available(Net.Now, out why); }
         /// <summary>The connection by the address its rule picks now, for what doesn't start Tailscale by itself.</summary>
         static Pc Here(Pc pc) { Way w = Way.Of(pc); return w.Ok && !w.Start ? pc.At(w.Address) : pc; }
@@ -108,12 +127,12 @@ namespace RdpStudio
             if (chosen != null && Store.Categories.All(c => c.Id != chosen)) chosen = null;
 
             filling = true;
-            all.ItemsSource = new[] { new NavItem { Text = "All connections", Icon = UI.Res<Geometry>("iPc"), Count = Store.Pcs.Count + "", Available = true } };
+            all.ItemsSource = new[] { new NavItem { Text = "All connections", Tip = Store.Data.Collapsed ? "All connections" : null, Icon = UI.Res<Geometry>("iPc"), Count = Store.Pcs.Count + "", Available = true } };
             nav.ItemsSource = Store.Categories.Select(c =>
             {
                 bool ok = Available(c, out why);
-                return new NavItem { Id = c.Id, Text = c.Name, Tip = why == "" ? null : why, Available = ok, Count = Store.Pcs.Count(p => p.Category == c.Id) + "",
-                    Icon = UI.Res<Geometry>(c.When == Category.Network ? "iGlobe" : c.When == Category.Always ? "iFolder" : "iConnect") };
+                return new NavItem { Id = c.Id, Text = c.Name, Tip = Store.Data.Collapsed ? c.Name + (why == "" ? "" : "\n" + why) : why == "" ? null : why, Available = ok, Count = Store.Pcs.Count(p => p.Category == c.Id) + "",
+                    Icon = UI.Res<Geometry>(c.IconKey) };
             }).ToList();
             all.SelectedIndex = chosen == null ? 0 : -1;
             nav.SelectedIndex = Store.Categories.FindIndex(c => c.Id == chosen);
@@ -157,6 +176,11 @@ namespace RdpStudio
                 var head = new DockPanel { Margin = new Thickness(0, 14, 0, 10) };
                 TextBlock name = UI.Text(c == null ? "No category" : c.Name, 16, "Text", true);
                 name.VerticalAlignment = VerticalAlignment.Bottom;
+                if (c != null)
+                {
+                    var icon = new System.Windows.Shapes.Path { Style = UI.Res<Style>("Icon"), Data = UI.Res<Geometry>(c.IconKey), Margin = new Thickness(0, 3, 9, 0), Opacity = ok ? 1 : 0.5 };
+                    head.Children.Add(icon);
+                }
                 if (!ok) name.Opacity = 0.5;
                 head.Children.Add(name);
                 if (why != "")
@@ -245,7 +269,7 @@ namespace RdpStudio
             foreach (Category c in Store.Categories.Where(c => c.Id != pc.Category))
             {
                 string id = c.Id;
-                m.Items.Add(UI.Item("Move to " + c.Name, "iFolder", "", true, () => { pc.Category = id; Changed(); }));
+                m.Items.Add(UI.Item("Move to " + c.Name, c.IconKey, "", true, () => { pc.Category = id; Changed(); }));
             }
             if (Store.CategoryOf(pc) != null) m.Items.Add(UI.Item("Take out of " + Store.CategoryOf(pc).Name, "iFolder", "", true, () => { pc.Category = ""; Changed(); }));
             m.Items.Add(UI.Item("New category…", "iPlus", "", true, () => { Category c = EditCategory(null); if (c != null) { pc.Category = c.Id; Changed(); } }));
@@ -611,8 +635,8 @@ namespace RdpStudio
             update = r;
             Button b = F<Button>("bUpdate");
             b.Style = UI.Res<Style>("Primary");
-            b.ToolTip = "You have v" + Program.Version;
             F<TextBlock>("updateText").Text = "Update to v" + r.Version;
+            Side();
         }
 
         async void InstallUpdate()
