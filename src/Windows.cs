@@ -384,7 +384,7 @@ namespace RdpStudio
             foreach (string i in Category.Icons)
             {
                 string label = i == "Pc" ? "PC" : i == "Connect" ? "Plug" : i;
-                var item = new ListBoxItem { Tag = i, ToolTip = label, Padding = new Thickness(10), Margin = new Thickness(2), Content = new System.Windows.Shapes.Path { Style = UI.Res<Style>("Icon"), Data = UI.Res<Geometry>("i" + i) } };
+                var item = new ListBoxItem { Tag = i, ToolTip = label, Padding = new Thickness(10), Margin = new Thickness(2), Content = new System.Windows.Shapes.Path { Style = UI.Res<Style>("Icon"), Data = UI.Res<System.Windows.Media.Geometry>("i" + i) } };
                 System.Windows.Automation.AutomationProperties.SetName(item, label);
                 icons.Items.Add(item);
             }
