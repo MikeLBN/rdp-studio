@@ -375,7 +375,7 @@ static class Tests
         // the program itself, started the way a shortcut does
         string lnk = Path.GetFullPath(@"build\This machine.lnk"); Shortcut.Create(lnk, "-thismachine -force", "test"); Ok(new FileInfo(lnk).Length > 300, "a shortcut file");
         File.WriteAllBytes(Path.ChangeExtension(exe, ".json"), Store.Write(Store.Data));
-        Func<Process[]> mine = () => Process.GetProcessesByName(Program.File_).Where(p => p.MainModule.FileName.Equals(exe, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Func<Process[]> mine = () => Process.GetProcessesByName(Program.File_).Where(p => { try { return p.MainModule.FileName.Equals(exe, StringComparison.OrdinalIgnoreCase); } catch (Exception) { return false; } }).ToArray();       // one may be closing just now
         Process.Start(exe, "-thismachine -force");
         Wait(35000, () => false); Screen("live-shortcut"); Console.WriteLine("from a shortcut: " + Tell(Checker.Query(ip, admin)) + ", windows: " + string.Join(", ", mine().Select(p => p.MainWindowTitle)));
         Ok(Checker.Query(ip, admin).People.Any(p => p.User == "rdptest1" && p.Active), "a shortcut connects without the catalog");
